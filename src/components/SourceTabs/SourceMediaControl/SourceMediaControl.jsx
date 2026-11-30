@@ -16,6 +16,7 @@ import {
   readAxisRaw,
   monitorAxis,
 } from "../../../services/mediaControlService";
+import SourceFunctionControl from "./SourceFunctionControl";
 
 /*
  * The Source supports only these two control states:
@@ -273,6 +274,9 @@ const SourceMediaControl = ({ device }) => {
           </TouchableOpacity>
         </View>
       </View>
+
+      {/* Source Function Control */}
+      <SourceFunctionControl device={device} />
 
       {/* Source accelerometer */}
       <View style={styles.section}>

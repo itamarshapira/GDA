@@ -16,6 +16,7 @@ import SourceEnvironmental from "./SourceEnvironmental/SourceEnvironmental"; // 
 import SourceAlertNotification from "./SourceAlertNotification/SourceAlertNotification"; // New component for Source alert notification
 import SourceMediaControl from "./SourceMediaControl/SourceMediaControl"; // New component for Source media control
 import SourceSettings from "./SourceSettings/SourceSettings";
+import SourceDiagnostics from "./SourceDiagnostics/SourceDiagnostics"; // New component for Source diagnostics
 import HorizontalTabBar from "../HorizontalTabBar/HorizontalTabBar";
 import { readSourceDeviceInformation } from "../../services/sourceDeviceInfoService";
 import useDeviceInformation from "../../hooks/useDeviceInformation";
@@ -75,8 +76,9 @@ const SourceTabs = ({ device }) => {
     // Main container for the Source Tabs component
     <View style={styles.container}>
       {/* Top half — same VideoStream component used by Detector Tabs. */}
-      {/* Hide video on Settings so Settings receives the full screen height */}
-      {selectedTab !== "settings" && (
+      {/* Hide video on Settings so Settings receives the full screen height  and the diagnostics */}
+      {selectedTab !== "settings" && 
+         selectedTab !== "diagnostics" && (
         <View style={styles.videoContainer}>
           <VideoStream device={device} wifiStatus={wifiStatus} />
         </View>
@@ -95,8 +97,9 @@ const SourceTabs = ({ device }) => {
           {TabButton("deviceInfo", "Source Info")}
           {TabButton("mediaControl", "Source Control")}
           {TabButton("settings", "Settings")}
+          {TabButton("diagnostics", "Diagnostics")}
           {TabButton("environmental", "Env Sensing")}
-          {TabButton("alert", "Alert Notification")}
+          {TabButton("alert", "Alerts")}
           {TabButton("genericAccess", "Generic Access")}
         </HorizontalTabBar>
 
@@ -118,6 +121,8 @@ const SourceTabs = ({ device }) => {
           </View>
 
           {selectedTab === "settings" && <SourceSettings device={device} />}
+
+          {selectedTab === "diagnostics" && <SourceDiagnostics device={device} />}
 
           {selectedTab === "genericAccess" && <GenericAccess device={device} />}
           {/*

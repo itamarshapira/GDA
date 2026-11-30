@@ -5,7 +5,7 @@ import { BleManager } from "react-native-ble-plx";
 // Create a shared BLE manager for the whole app
 export const manager = new BleManager();
 
-//* start here! 
+//* start here!
 
 /**
  * Connect to a device chosen by the user (keeps your current "important stuff"):
@@ -21,7 +21,9 @@ export async function connectToSelectedDevice(device) {
       return null;
     }
 
-    console.log(`🔗 Connecting to selected device: ${device.name || device.id}...`);
+    console.log(
+      `🔗 Connecting to selected device: ${device.name || device.id}...`,
+    );
 
     // Keep behavior close to your working code
     const connectedDevice = await device.connect();
@@ -43,17 +45,22 @@ export async function connectToSelectedDevice(device) {
           return;
         }
         console.log("[ServiceChanged] ✅ Service Changed indication received!");
-      }
+      },
     );
 
-    console.log("[ServiceChanged] ✅ Subscribed to Service Changed indications");
+    console.log(
+      "[ServiceChanged] ✅ Subscribed to Service Changed indications",
+    );
 
     // Optional (you already do it)
     await logServicesAndCharacteristics(connectedDevice);
 
     return connectedDevice;
   } catch (err) {
-    console.log("❌ [connectToSelectedDevice] Connection error:", err?.message || err);
+    console.log(
+      "❌ [connectToSelectedDevice] Connection error:",
+      err?.message || err,
+    );
     return null;
   }
 }
@@ -61,7 +68,8 @@ export async function connectToSelectedDevice(device) {
 /**
  * Scan and return a LIST of FG devices (no auto connect)
  */
-export function scanForFGDevices(timeoutMs = 8000) { // default 8 sec timeout 
+export function scanForFGDevices(timeoutMs = 8000) {
+  // default 8 sec timeout
   console.log("🔍 [BLE] Scanning for FG devices...");
 
   return new Promise((resolve, reject) => {
@@ -93,7 +101,6 @@ export function scanForFGDevices(timeoutMs = 8000) { // default 8 sec timeout
   });
 }
 
-
 /**
  * Disconnects from the connected BLE device.
  */
@@ -101,7 +108,7 @@ export async function disconnectDevice(device) {
   try {
     if (device) {
       console.log(`🔌 Disconnecting from ${device.name || "device"}...`);
-      
+
       await device.cancelConnection();
       console.log("✅ Disconnected successfully.");
       return true;
@@ -113,8 +120,6 @@ export async function disconnectDevice(device) {
     return false;
   }
 }
-
-
 
 /**
  * Lists all services and characteristics of a connected device.
@@ -136,7 +141,7 @@ export async function logServicesAndCharacteristics(device) {
         const charInfo = {
           uuid: char.uuid,
           id: char.id, // <-- ADD THIS (instance identifier)
-           serviceUUID: char.serviceUUID, // helpful for debugging
+          serviceUUID: char.serviceUUID, // helpful for debugging
           isReadable: char.isReadable,
           isWritableWithResponse: char.isWritableWithResponse,
           isWritableWithoutResponse: char.isWritableWithoutResponse,
@@ -151,12 +156,13 @@ export async function logServicesAndCharacteristics(device) {
         console.log(`Service: ${service.uuid}`);
         console.log(`   Characteristic: ${char.uuid}`);
         console.log(`      Instance ID: ${char.id}`);
-        console.log(`      Properties:`,
+        console.log(
+          `      Properties:`,
           char.isReadable ? "READ " : "",
           char.isWritableWithResponse ? "WRITE " : "",
           char.isWritableWithoutResponse ? "WRITE_NO_RESP " : "",
           char.isNotifiable ? "NOTIFY " : "",
-          char.isIndicatable ? "INDICATE" : ""
+          char.isIndicatable ? "INDICATE" : "",
         );
       }
 
@@ -171,8 +177,6 @@ export async function logServicesAndCharacteristics(device) {
   }
 }
 
-
-
 export async function forceRefreshGatt(device) {
   try {
     console.log("[BleRefresh] 🔄 Single GATT refresh");
@@ -181,7 +185,7 @@ export async function forceRefreshGatt(device) {
     await device.cancelConnection();
 
     // 2) Critical delay — gives Android time to drop GATT
-    await new Promise(r => setTimeout(r, 800));
+    await new Promise((r) => setTimeout(r, 800));
 
     // 3) Reconnect
     const fresh = await manager.connectToDevice(device.id, {
@@ -200,7 +204,6 @@ export async function forceRefreshGatt(device) {
   }
 }
 
-
 //*  Helper to read a UTF-8 string from a characteristic (React Native version)
 /** 
  * readStringCharacteristic
@@ -215,9 +218,9 @@ and returns that text
  * @returns 
  */
 export const readStringCharacteristic = async (
-  device,  // for example came from App.js via Tabs.jsx via for example readDeviceInformation 
+  device, // for example came from App.js via Tabs.jsx via for example readDeviceInformation
   serviceUUID,
-  characteristicUUID
+  characteristicUUID,
 ) => {
   try {
     if (!device) {
@@ -228,13 +231,11 @@ export const readStringCharacteristic = async (
     //  Read characteristic (returns an object with `.value` as base64 string)
     const characteristic = await device.readCharacteristicForService(
       serviceUUID,
-      characteristicUUID
+      characteristicUUID,
     );
 
     if (!characteristic?.value) {
-      console.log(
-        `[BLE]  Empty value for ${serviceUUID} / ${characterUUID}`
-      );
+      console.log(`[BLE]  Empty value for ${serviceUUID} / ${characterUUID}`);
       return null;
     }
 
@@ -247,26 +248,29 @@ export const readStringCharacteristic = async (
   } catch (error) {
     console.error(
       `[BLE] Failed to read string ${characteristicUUID}:`,
-      error.message || error
+      error.message || error,
     );
     return null;
   }
 };
 
-
 /**
  * //* Read a 16-bit Big-endian unsigned integer (for now only read mathane use it)
  * UInt16 ⟶ smaller, 2 bytes → perfect for sensors
- * @param {*} device  the connected device 
- * @param {*} serviceUUID  
- * @param {*} characteristicUUID 
- * @returns 
+ * @param {*} device  the connected device
+ * @param {*} serviceUUID
+ * @param {*} characteristicUUID
+ * @returns
  */
-export const readUint16BECharacteristic = async (device, serviceUUID, characteristicUUID) => {
-  try { 
+export const readUint16BECharacteristic = async (
+  device,
+  serviceUUID,
+  characteristicUUID,
+) => {
+  try {
     const characteristic = await device.readCharacteristicForService(
       serviceUUID,
-      characteristicUUID
+      characteristicUUID,
     );
     // Check if value exists
     if (!characteristic?.value) return null;
@@ -280,8 +284,10 @@ export const readUint16BECharacteristic = async (device, serviceUUID, characteri
     // BIG-endian decode
     const value = bytes.readUInt16BE(0); // readUInt16BE reads first 2 bytes as big-endian and converts to //*decimal number
 
-    console.log(`[BLE] Uint16 read from ${characteristicUUID}: (Dec )`, value );
-    console.log( `(Hex: 0x${value.toString(16).padStart(4, "0").toUpperCase()})`);
+    console.log(`[BLE] Uint16 read from ${characteristicUUID}: (Dec )`, value);
+    console.log(
+      `(Hex: 0x${value.toString(16).padStart(4, "0").toUpperCase()})`,
+    );
     return value;
   } catch (err) {
     console.log(`[BLE] Failed to read Uint16: ${err.message}`);
@@ -290,17 +296,21 @@ export const readUint16BECharacteristic = async (device, serviceUUID, characteri
 };
 
 /**
- * //* Read a 16-bit little-endian!! unsigned integer 
- * @param {*} device  the connected device 
- * @param {*} serviceUUID  
- * @param {*} characteristicUUID 
- * @returns 
+ * //* Read a 16-bit little-endian!! unsigned integer
+ * @param {*} device  the connected device
+ * @param {*} serviceUUID
+ * @param {*} characteristicUUID
+ * @returns
  */
-export const readUint16LECharacteristic = async (device, serviceUUID, characteristicUUID) => {
-  try { 
+export const readUint16LECharacteristic = async (
+  device,
+  serviceUUID,
+  characteristicUUID,
+) => {
+  try {
     const characteristic = await device.readCharacteristicForService(
       serviceUUID,
-      characteristicUUID
+      characteristicUUID,
     );
     // Check if value exists
     if (!characteristic?.value) return null;
@@ -322,22 +332,21 @@ export const readUint16LECharacteristic = async (device, serviceUUID, characteri
   }
 };
 
-
 /**
  ** Monitors a UInt16 Litlle-ENDIAN characteristic with NOTIFY. (mathene use it)
- * 
+ *
  * - device: connected BLE device
  * - serviceUUID: service that owns the characteristic
  * - characteristicUUID: the characteristic we subscribe to
  * - onValue: callback(value) → gets called every time new data arrives
- * 
+ *
  * Returns: subscription object (call subscription.remove() to stop)
  */
 export const monitorUint16LECharacteristic = (
   device,
   serviceUUID,
   characteristicUUID,
-  onValue // callback from environmentalService.js that came from Environmental.jsx
+  onValue, // callback from environmentalService.js that came from Environmental.jsx
 ) => {
   if (!device) {
     console.log("[BLE] ❌ No device given to monitorUint16BECharacteristic");
@@ -345,7 +354,7 @@ export const monitorUint16LECharacteristic = (
   }
 
   console.log(
-    `[BLE] 📡 Subscribing (NOTIFY) to ${characteristicUUID} on service ${serviceUUID}`
+    `[BLE] 📡 Subscribing (NOTIFY) to ${characteristicUUID} on service ${serviceUUID}`,
   );
 
   // monitorCharacteristicForService sets up the notification listener
@@ -376,7 +385,7 @@ export const monitorUint16LECharacteristic = (
         const value = bytes.readUInt16LE(0);
 
         console.log(
-          `[BLE] 🔔 Notification from ${characteristicUUID}: ${value}`
+          `[BLE] 🔔 Notification from ${characteristicUUID}: ${value}`,
         );
 
         // give decoded value to whoever called this helper
@@ -386,7 +395,7 @@ export const monitorUint16LECharacteristic = (
       } catch (e) {
         console.log("[BLE]  Failed to decode notification:", e.message);
       }
-    }
+    },
   );
 
   // The caller must keep this and call .remove()
@@ -394,7 +403,7 @@ export const monitorUint16LECharacteristic = (
 };
 
 /**
- ** Writes a UInt16 litlle-ENDIAN to a writable characteristic. 
+ ** Writes a UInt16 litlle-ENDIAN to a writable characteristic.
  *
  * - device: connected BLE device
  * - serviceUUID: service containing the characteristic
@@ -407,7 +416,7 @@ export async function writeUint16LECharacteristic(
   device,
   serviceUUID,
   characteristicUUID,
-  value
+  value,
 ) {
   try {
     if (!device) {
@@ -415,16 +424,15 @@ export async function writeUint16LECharacteristic(
       return false;
     }
 
-    
     const buffer = Buffer.alloc(2);
-    buffer.writeUInt16LE(value); 
+    buffer.writeUInt16LE(value);
 
     const base64Payload = buffer.toString("base64");
 
     await device.writeCharacteristicWithResponseForService(
       serviceUUID,
       characteristicUUID,
-      base64Payload
+      base64Payload,
     );
 
     console.log(`[BLE] ✍️ Wrote UInt16 to ${characteristicUUID}:`, value);
@@ -435,9 +443,8 @@ export async function writeUint16LECharacteristic(
   }
 }
 
-
 /**
- ** Writes a UInt16 **BIG-ENDIAN** to a writable characteristic. 
+ ** Writes a UInt16 **BIG-ENDIAN** to a writable characteristic.
  *
  * - device: connected BLE device
  * - serviceUUID: service containing the characteristic
@@ -450,7 +457,7 @@ export async function writeUint16BECharacteristic(
   device,
   serviceUUID,
   characteristicUUID,
-  value
+  value,
 ) {
   try {
     if (!device) {
@@ -467,7 +474,7 @@ export async function writeUint16BECharacteristic(
     await device.writeCharacteristicWithResponseForService(
       serviceUUID,
       characteristicUUID,
-      base64Payload
+      base64Payload,
     );
 
     console.log(`[BLE] ✍️ Wrote UInt16 to ${characteristicUUID}:`, value);
@@ -486,7 +493,7 @@ export async function writeUint8Characteristic(
   device,
   serviceUUID,
   characteristicUUID,
-  value
+  value,
 ) {
   try {
     if (!device) {
@@ -502,13 +509,10 @@ export async function writeUint8Characteristic(
     await device.writeCharacteristicWithResponseForService(
       serviceUUID,
       characteristicUUID,
-      base64Payload
+      base64Payload,
     );
 
-    console.log(
-      `[BLE] ✍️ Wrote UInt8 to ${characteristicUUID}:`,
-      value
-    );
+    console.log(`[BLE] ✍️ Wrote UInt8 to ${characteristicUUID}:`, value);
 
     return true;
   } catch (err) {
@@ -524,7 +528,7 @@ export async function writeUint8Characteristic(
 export const readUint8Characteristic = async (
   device,
   serviceUUID,
-  characteristicUUID
+  characteristicUUID,
 ) => {
   try {
     if (!device) {
@@ -534,7 +538,7 @@ export const readUint8Characteristic = async (
 
     const characteristic = await device.readCharacteristicForService(
       serviceUUID,
-      characteristicUUID
+      characteristicUUID,
     );
 
     if (!characteristic?.value) return null;
@@ -554,4 +558,39 @@ export const readUint8Characteristic = async (
   }
 };
 
+/**
+ * Writes a UTF-8 string to a BLE characteristic.
+ *
+ * Returns true if the BLE write succeeds.
+ */
+export const writeStringCharacteristic = async (
+  device,
+  serviceUUID,
+  characteristicUUID,
+  value,
+) => {
+  try {
+    if (!device || typeof value !== "string") {
+      return false;
+    }
 
+    // Convert UTF-8 string to bytes.
+    const buffer = Buffer.from(value, "utf-8");
+
+    // Convert bytes to Base64 for BLE communication.
+    const base64Payload = buffer.toString("base64");
+
+    await device.writeCharacteristicWithResponseForService(
+      serviceUUID,
+      characteristicUUID,
+      base64Payload,
+    );
+
+    console.log(`[BLE] Wrote string to ${characteristicUUID}:`, value);
+
+    return true;
+  } catch (err) {
+    console.log("[BLE] String write failed:", err.message);
+    return false;
+  }
+};

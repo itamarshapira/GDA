@@ -48,7 +48,7 @@ export const SELECT_GAS_TYPE_UUID = "889bf2a8-f93f-4481-a67e-3b2f4a078907";
 
 
 
-// ✅ Source Custom Settings Service
+//*  Source Custom Settings Service
 // Same service UUID as Detector settings, but different meanings.
 export const SOURCE_SETTINGS_UUID =
   "1b7e8251-2877-41c3-b46e-cf057c562024"; // prime uuid for Source settings service
@@ -61,21 +61,63 @@ export const SOURCE_PULSE_PERIOD_UUID =
 export const SOURCE_PULSE_WIDTH_UUID =
   "889bf2a8-f93f-4481-a67e-3b2f4a078902"; // Same UUID as Detector Alarm Level, is used for Source Pulse Width instead. The two characteristics will be distinguished using their 0x2901 Characteristic User Description descriptors.
 
-/*
- * Two Source characteristics use this same UUID:
- * - Charger Frequency
- * - Charger Duty Cycle
- *
- * They will later be distinguished using their 0x2901
- * Characteristic User Description descriptors.
- */
-export const SOURCE_CHARGER_SHARED_UUID =
-  "889bf2a8-f93f-4481-a67e-3b2f4a078903"; // same UUID as Detector Warn Level, is used for Source Charger Frequency and Charger Duty Cycle instead. The two characteristics will be distinguished using their 0x2901 Characteristic User Description descriptors.
+// Charger Frequency
+export const SOURCE_CHARGER_FREQUENCY_UUID =
+  "889bf2a8-f93f-4481-a67e-3b2f4a078903";
+
+// Charger Duty Cycle
+export const SOURCE_CHARGER_DUTY_CYCLE_UUID =
+  "889bf2a8-f93f-4481-a67e-3b2f4a078904";
 
 // High Voltage Setting
 export const SOURCE_HIGH_VOLTAGE_UUID =
-  "889bf2a8-f93f-4481-a67e-3b2f4a078904"; // same UUID as Detector Lowest Level, is used for Source High Voltage Setting instead. The two characteristics will be distinguished using their 0x2901 Characteristic User Description descriptors.
+  "889bf2a8-f93f-4481-a67e-3b2f4a078905";
 
 // standard descriptor UUID for Characteristic User Description
 export const CHARACTERISTIC_USER_DESCRIPTION_UUID =
   "00002901-0000-1000-8000-00805f9b34fb"; 
+
+  // --------------------------------------------------
+// ** Source Diagnostics Service
+// Read-only electrical diagnostic measurements.
+// --------------------------------------------------
+
+export const SOURCE_DIAGNOSTICS_UUID =
+  "1b7e8251-2877-41c3-b46e-cf057c562023";
+
+// Input Power Test
+export const SOURCE_INPUT_POWER_TEST_UUID =
+  "8ac32d3f-5cb9-4d44-bec2-ee689169f620";
+
+// 12V Test Point
+export const SOURCE_12V_TEST_POINT_UUID =
+  "8ac32d3f-5cb9-4d44-bec2-ee689169f621";
+
+// 5V Test Point
+export const SOURCE_5V_TEST_POINT_UUID =
+  "8ac32d3f-5cb9-4d44-bec2-ee689169f622";
+
+// Reserved for future diagnostics.
+// Currently returning GATT INVALID HANDLE:
+// ...f623
+// ...f624
+
+// High Voltage Test Point
+export const SOURCE_HIGH_VOLTAGE_TEST_POINT_UUID =
+  "8ac32d3f-5cb9-4d44-bec2-ee689169f625";
+
+  // --------------------------------------------------
+
+  // *Source User Data Service
+// --------------------------------------------------
+
+export const SOURCE_USER_DATA_UUID =
+  "0000181c-0000-1000-8000-00805f9b34fb";
+
+// Digital function control (bitmask)
+export const SOURCE_FUNCTION_CONTROL_UUID =
+  "00002a56-0000-1000-8000-00805f9b34fb";
+
+// Pairing Device Name
+export const SOURCE_PAIRING_DEVICE_NAME_UUID =
+  "00002a3d-0000-1000-8000-00805f9b34fb";
