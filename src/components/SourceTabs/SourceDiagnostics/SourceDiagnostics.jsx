@@ -1,4 +1,3 @@
-
 // src/components/SourceTabs/SourceDiagnostics/SourceDiagnostics.jsx
 
 import React, { useEffect, useState } from "react";
@@ -60,14 +59,9 @@ const DiagnosticRow = ({ label, value, loading }) => {
       {loading ? (
         <ActivityIndicator size="small" color="#b2d9ff" />
       ) : (
-        <Text
-          style={[
-            styles.value,
-            value == null && styles.unavailable,
-          ]}
-        >
-          {value == null ? "Unavailable" : value}
-        </Text>
+        <Text style={[styles.value, value == null && styles.unavailable]}>
+          {value == null ? "Unavailable" : `${(value / 1000).toFixed(3)} V`}
+        </Text> // Display voltage in volts with 3 decimal places
       )}
     </View>
   );
@@ -104,9 +98,7 @@ const SourceDiagnostics = ({ device }) => {
 
       setLoading(true);
 
-      console.log(
-        "SourceDiagnostics.jsx: Reading all diagnostics",
-      );
+      console.log("SourceDiagnostics.jsx: Reading all diagnostics");
 
       const results = {};
 
@@ -141,10 +133,7 @@ const SourceDiagnostics = ({ device }) => {
 
       setLoading(false);
 
-      console.log(
-        "SourceDiagnostics.jsx: All diagnostics read:",
-        results,
-      );
+      console.log("SourceDiagnostics.jsx: All diagnostics read:", results);
     };
 
     fetchDiagnostics();
@@ -176,9 +165,7 @@ const SourceDiagnostics = ({ device }) => {
     >
       <Text style={styles.header}>Source Diagnostics</Text>
 
-      <Text style={styles.subtitle}>
-        Electrical measurements
-      </Text>
+      <Text style={styles.subtitle}>Electrical measurements</Text>
 
       {error && <Text style={styles.error}>{error}</Text>}
 
@@ -191,31 +178,25 @@ const SourceDiagnostics = ({ device }) => {
         />
       ))}
 
-        <TouchableOpacity
-            onPress={handleRefresh}
-            disabled={loading || !device}
-            activeOpacity={0.65}
-            accessibilityRole="button"
-            accessibilityLabel="Refresh diagnostics"
-            style={[
-                styles.refreshIconButton,
-                (loading || !device) && styles.buttonDisabled,
-            ]}
-            >
-            {loading ? (
-                <ActivityIndicator size="small" color="#8ecbff" />
-            ) : (
-                <MaterialCommunityIcons
-                name="refresh"
-                size={24}
-                color="#8ecbff"
-                />
-            )}
-    </TouchableOpacity>
+      <TouchableOpacity
+        onPress={handleRefresh}
+        disabled={loading || !device}
+        activeOpacity={0.65}
+        accessibilityRole="button"
+        accessibilityLabel="Refresh diagnostics"
+        style={[
+          styles.refreshIconButton,
+          (loading || !device) && styles.buttonDisabled,
+        ]}
+      >
+        {loading ? (
+          <ActivityIndicator size="small" color="#8ecbff" />
+        ) : (
+          <MaterialCommunityIcons name="refresh" size={24} color="#8ecbff" />
+        )}
+      </TouchableOpacity>
 
-      <Text style={styles.footer}>
-        Read-only · Raw values
-      </Text>
+      <Text style={styles.footer}>Read-only · Voltage measurements</Text>
     </ScrollView>
   );
 };
@@ -237,22 +218,22 @@ const styles = StyleSheet.create({
     backgroundColor: "#07111f",
   },
 
- header: {
-  color: "#ffffff",
-  fontSize: 24,
-  fontWeight: "800",
-  textAlign: "center",
-  marginBottom: 8,
-},
+  header: {
+    color: "#ffffff",
+    fontSize: 24,
+    fontWeight: "800",
+    textAlign: "center",
+    marginBottom: 8,
+  },
 
-refreshIconButton: {
-  alignSelf: "flex-start",
-  width: 48,
-  height: 48,
-  justifyContent: "center",
-  alignItems: "center",
-  marginTop: 4,
-},
+  refreshIconButton: {
+    alignSelf: "flex-start",
+    width: 48,
+    height: 48,
+    justifyContent: "center",
+    alignItems: "center",
+    marginTop: 4,
+  },
 
   subtitle: {
     color: "rgba(255,255,255,0.55)",

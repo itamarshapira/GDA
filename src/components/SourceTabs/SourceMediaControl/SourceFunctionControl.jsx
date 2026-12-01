@@ -246,7 +246,10 @@ const SourceFunctionControl = ({ device }) => {
   // --------------------------------------------------
 
   const handleFunctionToggle = async (mask, enabled) => {
-    if (togglesDisabled) return;
+    // Prevent disabling Bluetooth through the app.
+    if (togglesDisabled || mask === SOURCE_FUNCTION_MASKS.BLUETOOTH) {
+      return;
+    }
 
     await executeWrite(async () => {
       try {
@@ -360,7 +363,7 @@ const SourceFunctionControl = ({ device }) => {
               label={field.label}
               icon={field.icon}
               enabled={functions?.[field.key]}
-              disabled={togglesDisabled}
+              disabled={togglesDisabled || field.key === "bluetooth"} // Disable Bluetooth toggle for safety, evrthing else is allowed to be toggled
               onToggle={(enabled) => handleFunctionToggle(field.mask, enabled)}
             />
           ))}
