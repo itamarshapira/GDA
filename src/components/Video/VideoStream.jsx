@@ -20,7 +20,6 @@ import {
 import AndroidOpenSettings from "react-native-android-open-settings";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { WebView } from "react-native-webview";
-import DigestFetch from "react-native-digest-fetch";
 import { LinearGradient } from "expo-linear-gradient";
 
 // First URL: used only to "warm up" authentication.
@@ -33,9 +32,122 @@ const VIDEO_URL = "http://10.42.0.1/live.html";
 const VideoStream = ({
   refreshKey,
   wifiStatus = { status: "unknown", reason: "checking" },
+  zoomRequest = null,
+  onZoomResult,
 }) => {
   const [currentUrl, setCurrentUrl] = useState(AUTH_WARMUP_URL); // WebView first loads the auth warm-up URL.
   const [videoKey, setVideoKey] = useState(0); // Key to force WebView reload when URL changes.
+
+  // Reference to the existing camera WebView.
+  const webViewRef = useRef(null);
+
+  //* Read the current camera FoV without changing any settings.
+  const readCameraFov = () => {
+    webViewRef.current?.injectJavaScript(`
+    (async () => {
+      try {
+        const response = await fetch("/config.cgi");
+
+        if (!response.ok) {
+          throw new Error("GET failed: " + response.status);
+        }
+
+        const config = await response.json();
+
+        window.ReactNativeWebView.postMessage(
+          JSON.stringify({
+            type: "camera-fov-read",
+            success: true,
+            video: config.Media.Video
+          })
+        );
+
+      } catch (error) {
+        window.ReactNativeWebView.postMessage(
+          JSON.stringify({
+            type: "camera-fov-read",
+            success: false,
+            error: error.message
+          })
+        );
+      }
+    })();
+
+    true;
+  `);
+  };
+
+  //* Test the camera configuration by fetching /config.cgi from the WebView.
+  const setCameraFov = (fov) => {
+    webViewRef.current?.injectJavaScript(`
+    (async () => {
+      try {
+        // 1. Read the current camera configuration.
+        const response = await fetch("/config.cgi");
+
+        if (!response.ok) {
+          throw new Error("GET failed: " + response.status);
+        }
+
+        const config = await response.json();
+
+        // 2. Preserve all existing video settings and change only FOV.
+        const video = {
+          ...config.Media.Video,
+          FOV: "${fov}"
+        };
+
+        // 3. Send the updated video configuration.
+        const result = await fetch("/config.cgi", {
+          method: "POST",
+          headers: {
+            "Content-Type": "text/plain;charset=UTF-8"
+          },
+          body: JSON.stringify({
+            Media: {
+              Video: video
+            }
+          })
+        });
+
+        if (!result.ok) {
+          throw new Error("POST failed: " + result.status);
+        }
+
+        // 4. Return the configuration reported by the Raspberry Pi.
+        const updatedConfig = await result.json();
+
+        window.ReactNativeWebView.postMessage(
+          JSON.stringify({
+            success: true,
+            requestedFov: ${fov},
+            video: updatedConfig.Media.Video
+          })
+        );
+
+      } catch (error) {
+        window.ReactNativeWebView.postMessage(
+          JSON.stringify({
+            success: false,
+            error: error.message
+          })
+        );
+      }
+    })();
+
+    true;
+  `);
+  };
+
+  // Execute a camera zoom request received from SourceTabs.
+  useEffect(() => {
+    // Ignore the initial state and Detector usage.
+    if (!zoomRequest) return;
+
+    console.log("[CameraControl] Zoom requested:", zoomRequest.fov);
+
+    setCameraFov(zoomRequest.fov);
+  }, [zoomRequest]);
 
   // The dashboard owns SSID reads/listeners, not the WebView or this header.
   // A green icon means verified SSID equality only, never video/authentication health.
@@ -227,6 +339,7 @@ const VideoStream = ({
         {/* Video window */}
         <View style={styles.videoFrame}>
           <WebView
+            ref={webViewRef}
             key={videoKey}
             source={{ uri: currentUrl }}
             style={styles.webview}
@@ -243,6 +356,17 @@ const VideoStream = ({
                   currentUrl === AUTH_WARMUP_URL ? "auth warm-up" : "video",
                 timestamp: new Date().toISOString(),
               });
+            }}
+            // Read the actual FoV after the Source camera page loads.
+            onLoad={(event) => {
+              if (
+                onZoomResult &&
+                wifiMatched &&
+                !zoomRequest &&
+                event.nativeEvent.url === VIDEO_URL
+              ) {
+                readCameraFov();
+              }
             }}
             onLoadEnd={() => {
               console.log(
@@ -261,6 +385,15 @@ const VideoStream = ({
                 );
                 setCurrentUrl(VIDEO_URL);
               }
+            }}
+            // Receive the camera configuration from the WebView.
+            onMessage={(event) => {
+              const result = JSON.parse(event.nativeEvent.data);
+
+              console.log("[CameraControl] WebView response:", result);
+
+              // Return the camera response to SourceTabs.
+              onZoomResult?.(result);
             }}
             onHttpError={(event) => {
               console.log(

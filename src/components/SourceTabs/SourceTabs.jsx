@@ -1,12 +1,7 @@
 // src/components/SourceTabs/SourceTabs.js
 
 import React, { useEffect, useState } from "react";
-import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-} from "react-native";
+import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 
 import VideoStream from "../Video/VideoStream"; // Same video stream component used by Detector Tabs
@@ -26,11 +21,73 @@ const SourceTabs = ({ device }) => {
   // Same session ownership as Detector: one existing BLE read, one Wi-Fi
   // monitor, shared by Source Info and Camera Header regardless of selected tab.
   const deviceInformation = useDeviceInformation(
-    device, readSourceDeviceInformation, "Failed to read Source information",
+    device,
+    readSourceDeviceInformation,
+    "Failed to read Source information",
   );
-  const wifiStatus = useWifiSsidDiagnostics(device, deviceInformation.info?.ssid);
+  const wifiStatus = useWifiSsidDiagnostics(
+    device,
+    deviceInformation.info?.ssid,
+  );
   // Device Information is currently the first and only Source tab.
   const [selectedTab, setSelectedTab] = useState("deviceInfo");
+
+  //* ZOOM START:
+  // Current camera FoV confirmed by the Raspberry Pi.
+  // null means the actual camera state is not known yet.
+  const [cameraFov, setCameraFov] = useState(null);
+
+  // Indicates whether a camera zoom operation is in progress.
+  const [zoomBusy, setZoomBusy] = useState(false);
+
+  // Holds the requested camera zoom operation.
+  const [zoomRequest, setZoomRequest] = useState(null);
+
+  // Zoom requires a connection to the device's Wi-Fi.
+  const zoomAvailable = wifiStatus.status === "matched";
+
+  // Handle a zoom request from SourceMediaControl.
+  const handleZoomChange = (fov) => {
+    // Prevent additional requests while a zoom operation is running and ensure the device is connected to Wi-Fi.
+    if (zoomBusy || !zoomAvailable) return;
+
+    setZoomBusy(true);
+
+    // Send the requested FoV to VideoStream.
+    setZoomRequest({ fov });
+  };
+
+  // Handle the camera response received from VideoStream.
+  const handleZoomResult = (result) => {
+    // Handle a read-only camera configuration response.
+    if (result.type === "camera-fov-read") {
+      // Do not interfere with an active zoom operation.
+      if (zoomBusy) return;
+
+      if (result.success && result.video?.FOV != null) {
+        setCameraFov(Number(result.video.FOV));
+      } else {
+        setCameraFov(null);
+        console.log("[SourceTabs] FoV read failed:", result.error);
+      }
+
+      return;
+    }
+    if (result.success && result.video?.FOV != null) {
+      // Update the actual FoV reported by the camera.
+      setCameraFov(Number(result.video.FOV));
+
+      console.log("[SourceTabs] Camera FoV:", result.video.FOV);
+    } else {
+      console.log("[SourceTabs] Zoom failed:", result.error);
+    }
+
+    // Clear the completed request and release the buttons.
+    setZoomRequest(null);
+    setZoomBusy(false);
+  };
+
+  //* ZOOM END
 
   useEffect(() => {
     console.log(
@@ -77,10 +134,14 @@ const SourceTabs = ({ device }) => {
     <View style={styles.container}>
       {/* Top half — same VideoStream component used by Detector Tabs. */}
       {/* Hide video on Settings so Settings receives the full screen height  and the diagnostics */}
-      {selectedTab !== "settings" && 
-         selectedTab !== "diagnostics" && (
+      {selectedTab !== "settings" && selectedTab !== "diagnostics" && (
         <View style={styles.videoContainer}>
-          <VideoStream device={device} wifiStatus={wifiStatus} />
+          <VideoStream
+            device={device}
+            wifiStatus={wifiStatus}
+            zoomRequest={zoomRequest}
+            onZoomResult={handleZoomResult}
+          />
         </View>
       )}
 
@@ -105,7 +166,9 @@ const SourceTabs = ({ device }) => {
 
         {/* Selected tab content. */}
         <View style={styles.screenArea}>
-          {selectedTab === "deviceInfo" && <SourceDeviceInfo {...deviceInformation} />}
+          {selectedTab === "deviceInfo" && (
+            <SourceDeviceInfo {...deviceInformation} />
+          )}
 
           {/*
               SourceMediaControl stays mounted so accelerometer
@@ -117,12 +180,20 @@ const SourceTabs = ({ device }) => {
               display: selectedTab === "mediaControl" ? "flex" : "none",
             }}
           >
-            <SourceMediaControl device={device} />
+            <SourceMediaControl
+              device={device}
+              cameraFov={cameraFov} // the current camera FoV confirmed by the Raspberry Pi
+              zoomBusy={zoomBusy} // whether a zoom operation is currently in progress
+              zoomAvailable={zoomAvailable} // whether the device is connected to Wi-Fi
+              onZoomChange={handleZoomChange} // the function that will run when the user presses the zoom buttons
+            />
           </View>
 
           {selectedTab === "settings" && <SourceSettings device={device} />}
 
-          {selectedTab === "diagnostics" && <SourceDiagnostics device={device} />}
+          {selectedTab === "diagnostics" && (
+            <SourceDiagnostics device={device} />
+          )}
 
           {selectedTab === "genericAccess" && <GenericAccess device={device} />}
           {/*
