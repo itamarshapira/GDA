@@ -40,9 +40,11 @@ const VideoStream = ({
 
   // Reference to the existing camera WebView.
   const webViewRef = useRef(null);
+  const readGeneration = useRef(0);
 
   //* Read the current camera FoV without changing any settings.
   const readCameraFov = () => {
+    const generation = ++readGeneration.current;
     webViewRef.current?.injectJavaScript(`
     (async () => {
       try {
@@ -57,6 +59,7 @@ const VideoStream = ({
         window.ReactNativeWebView.postMessage(
           JSON.stringify({
             type: "camera-fov-read",
+            generation: ${generation},
             success: true,
             video: config.Media.Video
           })
@@ -66,6 +69,7 @@ const VideoStream = ({
         window.ReactNativeWebView.postMessage(
           JSON.stringify({
             type: "camera-fov-read",
+            generation: ${generation},
             success: false,
             error: error.message
           })
@@ -77,76 +81,98 @@ const VideoStream = ({
   `);
   };
 
-  //* Test the camera configuration by fetching /config.cgi from the WebView.
-  const setCameraFov = (fov) => {
-    webViewRef.current?.injectJavaScript(`
-    (async () => {
-      try {
-        // 1. Read the current camera configuration.
-        const response = await fetch("/config.cgi");
-
-        if (!response.ok) {
-          throw new Error("GET failed: " + response.status);
-        }
-
-        const config = await response.json();
-
-        // 2. Preserve all existing video settings and change only FOV.
-        const video = {
-          ...config.Media.Video,
-          FOV: "${fov}"
+  // Run inside the authenticated camera page so both requests share its session.
+  useEffect(() => {
+    if (!zoomRequest) return;
+    const { id, fov, deadline } = zoomRequest;
+    const webView = webViewRef.current;
+    readGeneration.current++;
+    webView?.injectJavaScript(`
+      (async () => {
+        const id = ${id};
+        const fov = ${fov};
+        const controller = new AbortController();
+        const { signal } = controller;
+        let interval;
+        const cancel = () => {
+          clearInterval(interval);
+          controller.abort();
+          delete window.sourceZoom;
+        };
+        window.sourceZoom = { id, cancel };
+        const send = (type, details = {}) => {
+          window.ReactNativeWebView.postMessage(JSON.stringify({ type, id, ...details }));
+        };
+        const finish = (details) => {
+          if (signal.aborted) return;
+          send("zoom-result", details);
+          cancel();
         };
 
-        // 3. Send the updated video configuration.
-        const result = await fetch("/config.cgi", {
-          method: "POST",
-          headers: {
-            "Content-Type": "text/plain;charset=UTF-8"
-          },
-          body: JSON.stringify({
-            Media: {
-              Video: video
+        try {
+          const response = await fetch("/config.cgi", { signal, cache: "no-store" });
+          if (!response.ok) throw new Error("Configuration GET failed: " + response.status);
+          const video = (await response.json()).Media.Video;
+          if (signal.aborted) return;
+          if (Date.now() >= ${deadline}) throw new Error("Zoom timed out");
+          if (Number(video.FOV) === fov) {
+            finish({ alreadyConfigured: true });
+            return;
+          }
+
+          const player = document.getElementById("player");
+          const frames = () => {
+            const count = player?.getVideoPlaybackQuality?.().totalVideoFrames;
+            if (!Number.isFinite(count)) throw new Error("Video frame counter unavailable");
+            return count;
+          };
+          let previous = frames();
+          let paused = false;
+          let advancing = 0;
+          let confirmed = false;
+          const checkRecovery = () => {
+            if (confirmed && advancing >= 2) finish({ recovered: true });
+          };
+
+          // Sample across the POST so a pause before the HTTP reply is visible.
+          interval = setInterval(() => {
+            try {
+              const current = frames();
+              if (current < previous) throw new Error("Video frame counter reset");
+              if (current === previous) paused = true;
+              advancing = paused && current > previous ? advancing + 1 : 0;
+              previous = current;
+              checkRecovery();
+            } catch (error) {
+              finish({ error: error.message });
             }
-          })
-        });
+          }, 500);
 
-        if (!result.ok) {
-          throw new Error("POST failed: " + result.status);
+          const result = await fetch("/config.cgi", {
+            method: "POST",
+            signal,
+            headers: { "Content-Type": "text/plain;charset=UTF-8" },
+            body: JSON.stringify({ Media: { Video: { ...video, FOV: String(fov) } } })
+          });
+          if (!result.ok) throw new Error("Configuration POST failed: " + result.status);
+          const updated = await result.json();
+          if (signal.aborted) return;
+          if (Number(updated.Media.Video.FOV) !== fov) throw new Error("Returned FOV does not match request");
+          confirmed = true;
+          send("zoom-confirmed");
+          checkRecovery();
+        } catch (error) {
+          finish({ error: error.message });
         }
-
-        // 4. Return the configuration reported by the Raspberry Pi.
-        const updatedConfig = await result.json();
-
-        window.ReactNativeWebView.postMessage(
-          JSON.stringify({
-            success: true,
-            requestedFov: ${fov},
-            video: updatedConfig.Media.Video
-          })
-        );
-
-      } catch (error) {
-        window.ReactNativeWebView.postMessage(
-          JSON.stringify({
-            success: false,
-            error: error.message
-          })
-        );
-      }
-    })();
-
-    true;
-  `);
-  };
-
-  // Execute a camera zoom request received from SourceTabs.
-  useEffect(() => {
-    // Ignore the initial state and Detector usage.
-    if (!zoomRequest) return;
-
-    console.log("[CameraControl] Zoom requested:", zoomRequest.fov);
-
-    setCameraFov(zoomRequest.fov);
+      })();
+      true;
+    `);
+    return () => {
+      webView?.injectJavaScript(`
+        if (window.sourceZoom?.id === ${id}) window.sourceZoom.cancel();
+        true;
+      `);
+    };
   }, [zoomRequest]);
 
   // The dashboard owns SSID reads/listeners, not the WebView or this header.
@@ -389,8 +415,10 @@ const VideoStream = ({
             // Receive the camera configuration from the WebView.
             onMessage={(event) => {
               const result = JSON.parse(event.nativeEvent.data);
-
-              console.log("[CameraControl] WebView response:", result);
+              // Discard a page-load read superseded by a zoom or a newer read.
+              if (result.type === "camera-fov-read" && result.generation !== readGeneration.current) {
+                return;
+              }
 
               // Return the camera response to SourceTabs.
               onZoomResult?.(result);

@@ -33,6 +33,10 @@ function AlertBanner({ alertStatus }) {
   activeAlerts.sort((a, b) => a.priority - b.priority);
   const topAlert = activeAlerts[0];
 
+  return <StatusBanner label={topAlert?.name || "Unknown alert"} />;
+}
+
+export function StatusBanner({ label }) {
   return (
     <View style={styles.bannerWrapper}>
       {/* 
@@ -54,7 +58,7 @@ function AlertBanner({ alertStatus }) {
         style={styles.banner}
       >
         <Text style={styles.bannerText}>
-          Status: {topAlert?.name || "Unknown alert"}
+          Status: {label}
         </Text>
       </LinearGradient>
     </View>

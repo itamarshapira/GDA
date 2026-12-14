@@ -1,6 +1,6 @@
 // src/components/SourceTabs/SourceTabs.js
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 
@@ -8,7 +8,8 @@ import VideoStream from "../Video/VideoStream"; // Same video stream component u
 import SourceDeviceInfo from "./SourceDeviceInfo/SourceDeviceInfo"; // New component for Source device information
 import GenericAccess from "../Tabs/GenericAccess/GenericAccess"; // Same generic access component used by Detector Tabs
 import SourceEnvironmental from "./SourceEnvironmental/SourceEnvironmental"; // New component for Source environmental sensing
-import SourceAlertNotification from "./SourceAlertNotification/SourceAlertNotification"; // New component for Source alert notification
+import SourceAlertNotification, { sourceStatusLabel } from "./SourceAlertNotification/SourceAlertNotification";
+import { StatusBanner } from "../AlertBanner/AlertBanner";
 import SourceMediaControl from "./SourceMediaControl/SourceMediaControl"; // New component for Source media control
 import SourceSettings from "./SourceSettings/SourceSettings";
 import SourceDiagnostics from "./SourceDiagnostics/SourceDiagnostics"; // New component for Source diagnostics
@@ -16,6 +17,9 @@ import HorizontalTabBar from "../HorizontalTabBar/HorizontalTabBar";
 import { readSourceDeviceInformation } from "../../services/sourceDeviceInfoService";
 import useDeviceInformation from "../../hooks/useDeviceInformation";
 import useWifiSsidDiagnostics from "../../hooks/useWifiSsidDiagnostics";
+
+const ZOOM_TIMEOUT_MS = 15000;
+const ZOOM_TIMEOUT_MESSAGE = "Timed out waiting for camera configuration and video recovery.";
 
 const SourceTabs = ({ device }) => {
   // Same session ownership as Detector: one existing BLE read, one Wi-Fi
@@ -31,60 +35,83 @@ const SourceTabs = ({ device }) => {
   );
   // Device Information is currently the first and only Source tab.
   const [selectedTab, setSelectedTab] = useState("deviceInfo");
+  const [alertStatus, setAlertStatus] = useState(null);
 
   //* ZOOM START:
   // Current camera FoV confirmed by the Raspberry Pi.
   // null means the actual camera state is not known yet.
   const [cameraFov, setCameraFov] = useState(null);
 
-  // Indicates whether a camera zoom operation is in progress.
-  const [zoomBusy, setZoomBusy] = useState(false);
-
-  // Holds the requested camera zoom operation.
   const [zoomRequest, setZoomRequest] = useState(null);
-
-  // Zoom requires a connection to the device's Wi-Fi.
+  const [zoomError, setZoomError] = useState(null);
+  const activeZoom = useRef(null);
+  const nextZoomId = useRef(0);
+  const zoomBusy = zoomRequest !== null;
   const zoomAvailable = wifiStatus.status === "matched";
 
-  // Handle a zoom request from SourceMediaControl.
-  const handleZoomChange = (fov) => {
-    // Prevent additional requests while a zoom operation is running and ensure the device is connected to Wi-Fi.
-    if (zoomBusy || !zoomAvailable) return;
-
-    setZoomBusy(true);
-
-    // Send the requested FoV to VideoStream.
-    setZoomRequest({ fov });
+  const finishZoom = (id, result) => {
+    const active = activeZoom.current;
+    if (!active || active.id !== id) return;
+    const elapsed = Date.now() - active.startedAt;
+    const error = Date.now() >= active.deadline
+      ? ZOOM_TIMEOUT_MESSAGE
+      : result.error;
+    clearTimeout(active.timer);
+    activeZoom.current = null;
+    setZoomRequest(null);
+    if (error) {
+      setCameraFov(null);
+      setZoomError(error);
+      console.warn(`[Source zoom] FOV ${active.fov} failed after ${elapsed} ms: ${error}`);
+    } else {
+      setCameraFov(active.fov);
+      const status = result.alreadyConfigured ? "already configured" : "video recovered";
+      console.log(`[Source zoom] FOV ${active.fov} ${status} (${elapsed} ms total)`);
+    }
   };
 
-  // Handle the camera response received from VideoStream.
+  const handleZoomChange = (fov) => {
+    // Lock immediately, including two taps before React renders disabled buttons.
+    if (activeZoom.current || !zoomAvailable) return;
+    const startedAt = Date.now();
+    const request = { id: ++nextZoomId.current, fov, deadline: startedAt + ZOOM_TIMEOUT_MS };
+    const timer = setTimeout(
+      () => finishZoom(request.id, { error: ZOOM_TIMEOUT_MESSAGE }),
+      ZOOM_TIMEOUT_MS,
+    );
+    activeZoom.current = { ...request, startedAt, timer };
+    setZoomError(null);
+    setZoomRequest(request);
+    console.log(`[Source zoom] Requested FOV ${fov}`);
+  };
+
+  useEffect(() => () => {
+    clearTimeout(activeZoom.current?.timer);
+    activeZoom.current = null;
+  }, []);
+
   const handleZoomResult = (result) => {
-    // Handle a read-only camera configuration response.
     if (result.type === "camera-fov-read") {
-      // Do not interfere with an active zoom operation.
-      if (zoomBusy) return;
-
-      if (result.success && result.video?.FOV != null) {
-        setCameraFov(Number(result.video.FOV));
-      } else {
-        setCameraFov(null);
-        console.log("[SourceTabs] FoV read failed:", result.error);
+      if (!activeZoom.current) {
+        setCameraFov(result.success && result.video?.FOV != null ? Number(result.video.FOV) : null);
       }
-
       return;
     }
-    if (result.success && result.video?.FOV != null) {
-      // Update the actual FoV reported by the camera.
-      setCameraFov(Number(result.video.FOV));
-
-      console.log("[SourceTabs] Camera FoV:", result.video.FOV);
-    } else {
-      console.log("[SourceTabs] Zoom failed:", result.error);
+    const active = activeZoom.current;
+    if (!active || result.id !== active.id) return;
+    if (result.type === "zoom-confirmed") {
+      console.log(`[Source zoom] Configuration confirmed for FOV ${active.fov}`);
+    } else if (result.type === "zoom-result" && (result.error || result.recovered || result.alreadyConfigured)) {
+      finishZoom(active.id, result);
     }
+  };
 
-    // Clear the completed request and release the buttons.
-    setZoomRequest(null);
-    setZoomBusy(false);
+  const selectTab = (id) => {
+    // These tabs unmount the camera page and its recovery monitor.
+    if (activeZoom.current && (id === "settings" || id === "diagnostics")) {
+      finishZoom(activeZoom.current.id, { error: "Camera view closed during zoom." });
+    }
+    setSelectedTab(id);
   };
 
   //* ZOOM END
@@ -106,7 +133,7 @@ const SourceTabs = ({ device }) => {
     return (
       <TouchableOpacity
         key={id}
-        onPress={() => setSelectedTab(id)}
+        onPress={() => selectTab(id)}
         activeOpacity={0.75}
       >
         {isActive ? ( // Active tab uses LinearGradient.
@@ -145,11 +172,11 @@ const SourceTabs = ({ device }) => {
         </View>
       )}
 
-      {/*
-       * Same thin separator used below the Detector video/alert area.
-       * The Source currently has no AlertBanner.
-       */}
-      <View style={styles.alertWrapper} />
+      <View style={styles.alertWrapper}>
+        {alertStatus !== null && alertStatus !== 0 && (
+          <StatusBanner label={sourceStatusLabel(alertStatus)} />
+        )}
+      </View>
 
       {/* Bottom half — same structure as Detector Tabs. */}
       <View style={styles.bottomContainer}>
@@ -184,6 +211,7 @@ const SourceTabs = ({ device }) => {
               device={device}
               cameraFov={cameraFov} // the current camera FoV confirmed by the Raspberry Pi
               zoomBusy={zoomBusy} // whether a zoom operation is currently in progress
+              zoomError={zoomError}
               zoomAvailable={zoomAvailable} // whether the device is connected to Wi-Fi
               onZoomChange={handleZoomChange} // the function that will run when the user presses the zoom buttons
             />
@@ -225,7 +253,11 @@ const SourceTabs = ({ device }) => {
               display: selectedTab === "alert" ? "flex" : "none",
             }}
           >
-            <SourceAlertNotification device={device} />
+            <SourceAlertNotification
+              device={device}
+              alertStatus={alertStatus}
+              setAlertStatus={setAlertStatus}
+            />
           </View>
         </View>
       </View>

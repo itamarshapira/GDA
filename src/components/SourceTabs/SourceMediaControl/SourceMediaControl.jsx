@@ -7,6 +7,7 @@ import {
   StyleSheet,
   TouchableOpacity,
   ScrollView,
+  ActivityIndicator,
 } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
@@ -34,6 +35,7 @@ const SourceMediaControl = ({
   device,
   cameraFov,
   zoomBusy,
+  zoomError,
   zoomAvailable,
   onZoomChange,
 }) => {
@@ -321,6 +323,13 @@ const SourceMediaControl = ({
             <Text style={styles.zoomButtonText}>ZOOM OUT</Text>
           </TouchableOpacity>
         </View>
+        {zoomBusy && (
+          <View style={styles.zoomProgress}>
+            <ActivityIndicator size="small" color="#8ecbff" />
+            <Text style={styles.zoomButtonText}>Applying camera zoom...</Text>
+          </View>
+        )}
+        {zoomError && <Text style={styles.error}>Camera zoom failed: {zoomError}</Text>}
       </View>
 
       {/* Source Function Control */}
@@ -573,6 +582,14 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
     gap: 5,
+  },
+
+  zoomProgress: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    marginTop: 10,
   },
 
   zoomButtonActive: {

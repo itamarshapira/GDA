@@ -11,149 +11,85 @@ import {
 
 import {
   readAlertStatus,
-  startAlertStatusNotify,
+  startSourceAlertStatusNotify,
 } from "../../../services/alertNotificationService";
 
-const SourceAlertNotification = ({ device }) => {
-  // Raw 16-bit alert status received from the Source.
-  const [alertStatus, setAlertStatus] = useState(null);
+const SOURCE_STATUS_NAMES = {
+  0x0001: "Power Up",
+  0x0002: "Alignment Mode",
+  0x0010: "HW Fault",
+  0x0020: "Power Fault",
+  0x0040: "Param Fault",
+  0x0080: "High Voltage Fault",
+  0x0100: "BLE Module Fault",
+  0x0200: "WiFi Module Fault",
+  0x0400: "RPi Module Fault",
+};
 
+export function sourceStatusLabel(word) {
+  if (word === 0) return "Normal Operation Mode";
+  const names = [];
+  for (let bit = 0; bit < 16; bit++) {
+    const mask = 1 << bit;
+    if (word & mask) names.push(SOURCE_STATUS_NAMES[mask] ?? `Unknown bit ${bit}`);
+  }
+  return names.join(", ");
+}
+
+const SourceAlertNotification = ({ device, alertStatus: statusWord, setAlertStatus }) => {
   const [error, setError] = useState(null);
   const [showDiagnostics, setShowDiagnostics] = useState(true);
   const [notifyOn, setNotifyOn] = useState(false);
-
-  // Stores the active BLE notification subscription.
   const notifySubRef = useRef(null);
+  const readVersion = useRef(0);
 
-  // Keep the value inside the expected unsigned 16-bit range.
-  const statusWord = alertStatus === null ? null : alertStatus & 0xffff;
-
-  // --------------------------------------------------
-  // READ CURRENT SOURCE ALERT STATUS ONCE
-  // --------------------------------------------------
   const fetchAlertStatus = async () => {
-    if (!device) {
-      setError("No BLE device connected");
-      return;
-    }
-
-    console.log("SourceAlertNotification.jsx: Reading Source alert status");
-
+    if (!device) return;
+    const version = ++readVersion.current;
     const value = await readAlertStatus(device);
-
-    if (value === null) {
-      setError("Failed to read Source alert status");
-
-      console.log("SourceAlertNotification.jsx: Failed to read alert status");
-
-      return;
-    }
-
-    console.log("SourceAlertNotification.jsx: Alert status read:", value);
-
+    // A newer notification, refresh, or disconnect supersedes this read.
+    if (version !== readVersion.current) return;
     setAlertStatus(value);
-    setError(null);
+    setError(value === null ? "Failed to read Source alert status" : null);
   };
 
-  // --------------------------------------------------
-  // INITIAL READ + AUTOMATIC LIVE NOTIFICATION
-  // --------------------------------------------------
-  useEffect(() => {
-    if (!device) {
-      setError("No BLE device connected");
-      return;
-    }
+  const startLive = () => {
+    if (!device || notifySubRef.current) return;
+    const live = {};
+    notifySubRef.current = live;
+    live.subscription = startSourceAlertStatusNotify(device, (word) => {
+      if (notifySubRef.current !== live) return;
+      readVersion.current++;
+      setAlertStatus(word);
+      setError(null);
+    }, (message) => {
+      if (notifySubRef.current !== live) return;
+      readVersion.current++;
+      setAlertStatus(null);
+      setError(message);
+      stopLive();
+    });
+    if (notifySubRef.current === live) setNotifyOn(true);
+    else live.subscription?.remove();
+  };
 
-    // Read the current value when the Source dashboard opens.
-    fetchAlertStatus();
-
-    /*
-     * Automatically start live notifications.
-     *
-     * SourceTabs will keep this component mounted while the user
-     * visits other tabs, so the notification can continue running.
-     */
-    if (!notifySubRef.current) {
-      console.log(
-        "SourceAlertNotification.jsx: Auto-starting live Source alert notification",
-      );
-
-      const subscription = startAlertStatusNotify(device, (value) => {
-        console.log(
-          "SourceAlertNotification.jsx: Live alert status received:",
-          value,
-        );
-
-        setAlertStatus(value);
-      });
-
-      if (subscription) {
-        notifySubRef.current = subscription;
-        setNotifyOn(true);
-      }
-    }
-
-    /*
-     * Cleanup happens when SourceTabs closes, for example when
-     * the BLE device disconnects.
-     */
-    return () => {
-      console.log(
-        "SourceAlertNotification.jsx: Cleaning alert notification subscription",
-      );
-
-      if (notifySubRef.current) {
-        notifySubRef.current.remove();
-        notifySubRef.current = null;
-      }
-
-      setNotifyOn(false);
-    };
-  }, [device]);
-
-  // --------------------------------------------------
-  // MANUALLY ENABLE / DISABLE LIVE NOTIFICATION
-  // --------------------------------------------------
-  const toggleNotify = () => {
-    if (!device) {
-      return;
-    }
-
-    // Notification is currently OFF, so start it.
-    if (!notifyOn) {
-      console.log(
-        "SourceAlertNotification.jsx: Starting live alert notification",
-      );
-
-      const subscription = startAlertStatusNotify(device, (value) => {
-        console.log(
-          "SourceAlertNotification.jsx: Live alert status received:",
-          value,
-        );
-
-        setAlertStatus(value);
-      });
-
-      if (subscription) {
-        notifySubRef.current = subscription;
-        setNotifyOn(true);
-      }
-
-      return;
-    }
-
-    // Notification is currently ON, so stop it.
-    console.log(
-      "SourceAlertNotification.jsx: Stopping live alert notification",
-    );
-
-    if (notifySubRef.current) {
-      notifySubRef.current.remove();
-      notifySubRef.current = null;
-    }
-
+  const stopLive = () => {
+    const live = notifySubRef.current;
+    notifySubRef.current = null;
+    live?.subscription?.remove();
     setNotifyOn(false);
   };
+
+  useEffect(() => {
+    setAlertStatus(null);
+    setError(device ? null : "No BLE device connected");
+    fetchAlertStatus();
+    startLive();
+    return () => {
+      readVersion.current++;
+      stopLive();
+    };
+  }, [device]);
 
   return (
     <ScrollView
@@ -167,7 +103,7 @@ const SourceAlertNotification = ({ device }) => {
       <View style={styles.actions}>
         <TouchableOpacity
           style={[styles.button, notifyOn && styles.buttonLive]}
-          onPress={toggleNotify}
+          onPress={notifyOn ? stopLive : startLive}
         >
           <Text style={styles.buttonText}>
             {notifyOn ? "Stop Live" : "Start Live"}
@@ -189,10 +125,9 @@ const SourceAlertNotification = ({ device }) => {
       </View>
 
       {statusWord === null ? (
-        <Text style={styles.text}>Reading Source alert status…</Text>
+        !error && <Text style={styles.text}>Reading Source alert status…</Text>
       ) : (
         <>
-          {/* Display the raw value without assigning meanings yet. */}
           <Text style={styles.text}>
             Raw status word:{" "}
             <Text style={styles.mono}>
@@ -207,7 +142,7 @@ const SourceAlertNotification = ({ device }) => {
 
           {statusWord === 0 && (
             <Text style={[styles.text, styles.ok]}>
-              No Source alert bits are active
+              {sourceStatusLabel(statusWord)}
             </Text>
           )}
 
@@ -222,7 +157,7 @@ const SourceAlertNotification = ({ device }) => {
                     key={bitIndex}
                     style={[styles.item, isOn ? styles.on : styles.off]}
                   >
-                    Bit {bitIndex}: Unknown Source alert — {isOn ? "ON" : "OFF"}
+                    Bit {bitIndex}: {SOURCE_STATUS_NAMES[mask] ?? "Unknown"} — {isOn ? "ON" : "OFF"}
                   </Text>
                 );
               })}

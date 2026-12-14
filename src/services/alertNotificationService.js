@@ -4,9 +4,10 @@
  * Service UUID: 0x1811
  * Characteristic: Alert Status (0x2A3F)
  *
- * Value: UInt16 bitmask (BIG-ENDIAN)
+ * Value: UInt16 bitmask. Source reads use BE and Source notifications use LE.
  */
 
+import { Buffer } from "buffer";
 import {
   ALERT_NOTIFICATION_UUID,
   ALERT_STATUS_UUID,
@@ -14,7 +15,6 @@ import {
 
 import {
   readUint16BECharacteristic,
-  monitorUint16BECharacteristic,
   monitorUint16LECharacteristic
 } from "./bleService";
 
@@ -75,5 +75,18 @@ export function startAlertStatusNotify(device, onValue) {
     ALERT_NOTIFICATION_UUID,
     ALERT_STATUS_UUID,
     onValue
+  );
+}
+
+export function startSourceAlertStatusNotify(device, onValue, onError) {
+  return device.monitorCharacteristicForService(
+    ALERT_NOTIFICATION_UUID,
+    ALERT_STATUS_UUID,
+    (error, characteristic) => {
+      if (error) return onError(error.message);
+      const bytes = Buffer.from(characteristic?.value || "", "base64");
+      if (bytes.length !== 2) return onError("Invalid Source alert status payload");
+      onValue(bytes.readUInt16LE(0));
+    },
   );
 }
