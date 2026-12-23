@@ -206,8 +206,8 @@ test("Both dashboards share Info data with video; Info tabs no longer own reads 
     ["SourceTabs/SourceTabs.jsx", "SourceTabs/SourceDeviceInfo/SourceDeviceInfo.jsx", "readSourceDeviceInformation"],
   ]) {
     const code = read(`src/components/${dashboard}`);
-    assert.match(code, new RegExp(`useDeviceInformation\\([\\s\\S]*?device, ${reader}`));
-    assert.match(code, /useWifiSsidDiagnostics\(device, deviceInformation\.info\?\.ssid\)/);
+    assert.match(code, new RegExp(`useDeviceInformation\\(\\s*device,\\s*${reader}\\s*,`));
+    assert.match(code, /useWifiSsidDiagnostics\(\s*device,\s*deviceInformation\.info\?\.ssid,?\s*\)/);
     assert.match(code, /<VideoStream[^>]*wifiStatus=\{wifiStatus\}/);
     assert.match(code, /<\w*DeviceInfo \{\.\.\.deviceInformation\}/);
     assert.doesNotMatch(read(`src/components/${info}`), /useWifiSsidDiagnostics|readDeviceInformation|readSourceDeviceInformation/);

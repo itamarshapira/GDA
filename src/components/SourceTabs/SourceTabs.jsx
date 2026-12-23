@@ -1,6 +1,6 @@
 // src/components/SourceTabs/SourceTabs.js
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 
@@ -17,9 +17,7 @@ import HorizontalTabBar from "../HorizontalTabBar/HorizontalTabBar";
 import { readSourceDeviceInformation } from "../../services/sourceDeviceInfoService";
 import useDeviceInformation from "../../hooks/useDeviceInformation";
 import useWifiSsidDiagnostics from "../../hooks/useWifiSsidDiagnostics";
-
-const ZOOM_TIMEOUT_MS = 15000;
-const ZOOM_TIMEOUT_MESSAGE = "Timed out waiting for camera configuration and video recovery.";
+import useCameraZoom from "../../hooks/useCameraZoom";
 
 const SourceTabs = ({ device }) => {
   // Same session ownership as Detector: one existing BLE read, one Wi-Fi
@@ -37,84 +35,13 @@ const SourceTabs = ({ device }) => {
   const [selectedTab, setSelectedTab] = useState("deviceInfo");
   const [alertStatus, setAlertStatus] = useState(null);
 
-  //* ZOOM START:
-  // Current camera FoV confirmed by the Raspberry Pi.
-  // null means the actual camera state is not known yet.
-  const [cameraFov, setCameraFov] = useState(null);
-
-  const [zoomRequest, setZoomRequest] = useState(null);
-  const [zoomError, setZoomError] = useState(null);
-  const activeZoom = useRef(null);
-  const nextZoomId = useRef(0);
-  const zoomBusy = zoomRequest !== null;
-  const zoomAvailable = wifiStatus.status === "matched";
-
-  const finishZoom = (id, result) => {
-    const active = activeZoom.current;
-    if (!active || active.id !== id) return;
-    const elapsed = Date.now() - active.startedAt;
-    const error = Date.now() >= active.deadline
-      ? ZOOM_TIMEOUT_MESSAGE
-      : result.error;
-    clearTimeout(active.timer);
-    activeZoom.current = null;
-    setZoomRequest(null);
-    if (error) {
-      setCameraFov(null);
-      setZoomError(error);
-      console.warn(`[Source zoom] FOV ${active.fov} failed after ${elapsed} ms: ${error}`);
-    } else {
-      setCameraFov(active.fov);
-      const status = result.alreadyConfigured ? "already configured" : "video recovered";
-      console.log(`[Source zoom] FOV ${active.fov} ${status} (${elapsed} ms total)`);
-    }
-  };
-
-  const handleZoomChange = (fov) => {
-    // Lock immediately, including two taps before React renders disabled buttons.
-    if (activeZoom.current || !zoomAvailable) return;
-    const startedAt = Date.now();
-    const request = { id: ++nextZoomId.current, fov, deadline: startedAt + ZOOM_TIMEOUT_MS };
-    const timer = setTimeout(
-      () => finishZoom(request.id, { error: ZOOM_TIMEOUT_MESSAGE }),
-      ZOOM_TIMEOUT_MS,
-    );
-    activeZoom.current = { ...request, startedAt, timer };
-    setZoomError(null);
-    setZoomRequest(request);
-    console.log(`[Source zoom] Requested FOV ${fov}`);
-  };
-
-  useEffect(() => () => {
-    clearTimeout(activeZoom.current?.timer);
-    activeZoom.current = null;
-  }, []);
-
-  const handleZoomResult = (result) => {
-    if (result.type === "camera-fov-read") {
-      if (!activeZoom.current) {
-        setCameraFov(result.success && result.video?.FOV != null ? Number(result.video.FOV) : null);
-      }
-      return;
-    }
-    const active = activeZoom.current;
-    if (!active || result.id !== active.id) return;
-    if (result.type === "zoom-confirmed") {
-      console.log(`[Source zoom] Configuration confirmed for FOV ${active.fov}`);
-    } else if (result.type === "zoom-result" && (result.error || result.recovered || result.alreadyConfigured)) {
-      finishZoom(active.id, result);
-    }
-  };
+  const { zoomRequest, handleZoomResult, cancelZoom, zoomControls } =
+    useCameraZoom(wifiStatus, "Source");
 
   const selectTab = (id) => {
-    // These tabs unmount the camera page and its recovery monitor.
-    if (activeZoom.current && (id === "settings" || id === "diagnostics")) {
-      finishZoom(activeZoom.current.id, { error: "Camera view closed during zoom." });
-    }
+    if (id === "settings" || id === "diagnostics") cancelZoom();
     setSelectedTab(id);
   };
-
-  //* ZOOM END
 
   useEffect(() => {
     console.log(
@@ -207,14 +134,7 @@ const SourceTabs = ({ device }) => {
               display: selectedTab === "mediaControl" ? "flex" : "none",
             }}
           >
-            <SourceMediaControl
-              device={device}
-              cameraFov={cameraFov} // the current camera FoV confirmed by the Raspberry Pi
-              zoomBusy={zoomBusy} // whether a zoom operation is currently in progress
-              zoomError={zoomError}
-              zoomAvailable={zoomAvailable} // whether the device is connected to Wi-Fi
-              onZoomChange={handleZoomChange} // the function that will run when the user presses the zoom buttons
-            />
+            <SourceMediaControl device={device} zoomControls={zoomControls} />
           </View>
 
           {selectedTab === "settings" && <SourceSettings device={device} />}

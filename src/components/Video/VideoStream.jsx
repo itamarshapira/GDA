@@ -30,7 +30,6 @@ const AUTH_WARMUP_URL = "http://fgcam:admin@10.42.0.1/live.html";
 const VIDEO_URL = "http://10.42.0.1/live.html";
 
 const VideoStream = ({
-  refreshKey,
   wifiStatus = { status: "unknown", reason: "checking" },
   zoomRequest = null,
   onZoomResult,
@@ -287,22 +286,6 @@ const VideoStream = ({
     };
   }, []);
 
-  useEffect(() => {
-    // This runs when Tabs.jsx changes refreshKey.
-    // Why: after resolution changes on the RPI, the current video page/stream
-    // may still show the old stream until we reconnect.
-    // How: we reuse the same auth warm-up flow as the refresh button.
-    if (refreshKey === undefined) return;
-
-    console.log("VideoStream.jsx: Refresh requested; reloading camera page:", {
-      refreshKey,
-      timestamp: new Date().toISOString(),
-    });
-
-    setCurrentUrl(AUTH_WARMUP_URL);
-    setVideoKey((prev) => prev + 1);
-  }, [refreshKey]);
-
   return (
     <View style={styles.container}>
       {/* Camera card
@@ -383,7 +366,7 @@ const VideoStream = ({
                 timestamp: new Date().toISOString(),
               });
             }}
-            // Read the actual FoV after the Source camera page loads.
+            // Read the actual FoV after the camera page loads.
             onLoad={(event) => {
               if (
                 onZoomResult &&
@@ -420,7 +403,7 @@ const VideoStream = ({
                 return;
               }
 
-              // Return the camera response to SourceTabs.
+              // Return the camera response to the connected dashboard.
               onZoomResult?.(result);
             }}
             onHttpError={(event) => {

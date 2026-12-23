@@ -9,6 +9,7 @@ import {
   ScrollView,
 } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
+import CameraZoomControl from "../../Video/CameraZoomControl";
 
 import {
   readMediaControlState,
@@ -25,17 +26,11 @@ const MEDIA_CONTROL_MAP = {
   2: "Zero Calibration",
 };
 
-const MediaControl = ({
-  device,
-  selectedResolution,
-  resolutionBusy,
-  resolutionError,
-  onResolutionPress,
-}) => {
+const MediaControl = ({ device, zoomControls, isZoomPending }) => {
   const [state, setState] = useState(null);
   const [error, setError] = useState(null);
   const [controlBusy, setBusy] = useState(false);
-  const busy = controlBusy || resolutionBusy;
+  const busy = controlBusy || zoomControls.zoomBusy;
 
   // React state disables the buttons on the next render. This immediate guard
   // also prevents rapid mode/zoom presses from starting together before that.
@@ -46,8 +41,8 @@ const MediaControl = ({
   const [notifyAxis, setNotifyAxis] = useState(false);
   const axisSubRef = useRef(null);
 
-  // Selected zoom feedback and the pending operation live in Tabs, so leaving
-  // this screen does not reset the highlight or lose the pending video refresh.
+  const controlBlocked = () =>
+    !device || busy || controlActionInProgressRef.current || isZoomPending();
 
   // -------------------------------------------
   // READ CURRENT MEDIA CONTROL STATE
@@ -110,7 +105,7 @@ const MediaControl = ({
   // ALIGNMENT BUTTON
   // -------------------------------------------
   const handleAlignmentPress = async () => {
-    if (!device || busy || controlActionInProgressRef.current) return;
+    if (controlBlocked()) return;
 
     controlActionInProgressRef.current = true;
     setBusy(true);
@@ -142,7 +137,7 @@ const MediaControl = ({
   // ZERO CALIBRATION BUTTON
   // -------------------------------------------
   const handleZeroCalibrationPress = async () => {
-    if (!device || busy || controlActionInProgressRef.current) return;
+    if (controlBlocked()) return;
 
     controlActionInProgressRef.current = true;
     setBusy(true);
@@ -164,30 +159,6 @@ const MediaControl = ({
     await refreshState();
     controlActionInProgressRef.current = false;
     setBusy(false);
-  };
-
-  // -------------------------------------------
-  // ZOOM / RESOLUTION BUTTONS
-  // -------------------------------------------
-  const handleResolutionPress = async (value) => {
-    if (!device) return;
-    if (busy || controlActionInProgressRef.current) {
-      console.log("MediaControl.jsx: Ignoring zoom press while a control operation is pending:", value);
-      return;
-    }
-
-    controlActionInProgressRef.current = true;
-    setError(null);
-    try {
-      // Tabs owns the write, selected value, and five-second refresh timer for
-      // the entire connection. Waiting here holds the local guard through that
-      // sequence; the parent guard also protects a newly mounted control tab.
-      await onResolutionPress(value);
-    } finally {
-      // This ref belongs to this component instance. Releasing it is safe even
-      // if the tab has unmounted; no local state updates follow the await.
-      controlActionInProgressRef.current = false;
-    }
   };
 
   // -------------------------------------------
@@ -268,9 +239,7 @@ const MediaControl = ({
       showsVerticalScrollIndicator={false}
     >
       <Text style={styles.header}>Device Control</Text>
-      {(error || resolutionError) && (
-        <Text style={styles.error}>{error || resolutionError}</Text>
-      )}
+      {error && <Text style={styles.error}>{error}</Text>}
       {/* Current device mode strip */}
       <View style={styles.statusStrip}>
         <Text style={styles.statusText}>
@@ -307,38 +276,15 @@ const MediaControl = ({
           </TouchableOpacity>
         </View>
       </View>
-      {/* Zoom / resolution control */}
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Camera Zoom</Text>
-
-        <View style={styles.buttonsRow}>
-          <TouchableOpacity
-            style={[
-              styles.button,
-              selectedResolution === 0 && styles.buttonActive,
-              busy && styles.buttonDisabled,
-            ]}
-            onPress={() => handleResolutionPress(0)}
-            disabled={busy}
-            activeOpacity={0.75}
-          >
-            <Text style={styles.buttonText}>Zoom In</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[
-              styles.button,
-              selectedResolution === 1 && styles.buttonActive,
-              busy && styles.buttonDisabled,
-            ]}
-            onPress={() => handleResolutionPress(1)}
-            disabled={busy}
-            activeOpacity={0.75}
-          >
-            <Text style={styles.buttonText}>Zoom Out</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
+      <CameraZoomControl
+        {...zoomControls}
+        zoomAvailable={zoomControls.zoomAvailable && !controlBusy}
+        onZoomChange={(fov) => {
+          if (controlBlocked()) return;
+          setError(null);
+          zoomControls.onZoomChange(fov);
+        }}
+      />
       {/* Axis / G-force section */}{" "}
       {/* --> currently with false to shut it down. --> AVI. mybe put him under maintenance */}
       {false && (
