@@ -30,8 +30,13 @@ const Tabs = ({ device }) => {
   );
   const [selectedTab, setSelectedTab] = useState("deviceInfo"); // Default tab when the dashboard opens.
 
-  const { zoomRequest, handleZoomResult, cancelZoom, zoomControls, isZoomPending } =
-    useCameraZoom(wifiStatus, "Detector", device);
+  const {
+    zoomRequest,
+    handleZoomResult,
+    cancelZoom,
+    zoomControls,
+    isZoomPending,
+  } = useCameraZoom(wifiStatus, "Detector", device);
 
   const TabButton = (id, label) => {
     const isActive = selectedTab === id;
@@ -100,7 +105,7 @@ const Tabs = ({ device }) => {
           {TabButton("settings", "Settings")}
           {TabButton("alert", "Alert Notification")}
           {TabButton("generic", "Generic Access")}
-          {TabButton("maintenance", "Maintenance")}
+          {/* {TabButton("maintenance", "Maintenance")} */}
         </HorizontalTabBar>
 
         {/* Tab scrren chosen */}

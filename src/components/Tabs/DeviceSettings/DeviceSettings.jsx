@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
+  ActivityIndicator,
   ScrollView,
   View,
   Text,
@@ -28,12 +29,42 @@ import {
   writeGasType,
 } from "../../../services/deviceSettingsService";
 
-import { KeyboardAwareScrollView } from "react-native-keyboard-aware-scroll-view";
+import { Picker } from "@react-native-picker/picker";
 
-import { Picker } from "@react-native-picker/picker"; // for dropdown selection
+// Keep the original sequential GATT read order, including Gas Type last.
+const settingsReaders = [
+  ["Full Scale", readFullScale],
+  ["Alarm Level", readAlarmLevel],
+  ["Warn Level", readWarnLevel],
+  ["Lowest Level", readLowestLevel],
+  ["Response Time", readResponseTime],
+  ["Block Delay", readBlockDelay],
+  ["Gas Type", readGasType],
+];
 
-const DeviceSettings = ({ device }) => {
-  // * state for reding values from device
+async function fetchSettings(device, isCurrent) {
+  const values = {};
+  const missing = [];
+  for (const [label, read] of settingsReaders) {
+    if (!isCurrent()) return null;
+    let value;
+    try {
+      value = await read(device);
+    } catch {
+      value = null;
+    }
+    values[label] = value;
+    if (value == null) missing.push(label);
+  }
+  return { values, missing };
+}
+
+// Settings unmounts when changing tabs. Keep an outstanding operation tied
+// to the connected device so reopening Settings cannot start a second write.
+const pendingSaves = new WeakMap();
+
+const DeviceSettings = ({ device, waitForGasReconfiguration }) => {
+  // Values read from the detector, separate from editable drafts.
   const [fullScale, setFullScale] = useState(null);
   const [alarmLevel, setAlarmLevel] = useState(null);
   const [warnLevel, setWarnLevel] = useState(null);
@@ -54,87 +85,109 @@ const DeviceSettings = ({ device }) => {
   const [gasType, setGasType] = useState(null);
   const [gasTypeInput, setGasTypeInput] = useState(null);
 
-  // * ------------------ Use Effect Start ------------------
-  useEffect(() => {
-    const fetchSettings = async () => {
-      if (!device) {
-        setError("No BLE device connected");
-        return;
-      }
+  const sessionRef = useRef(null);
+  const [reading, setReading] = useState(true);
+  const [saving, setSaving] = useState(null);
+  const [missing, setMissing] = useState([]);
+  const [verification, setVerification] = useState(null);
+  const busy = reading || saving !== null;
+  const locked = busy || verification !== null;
+  // No verified completion signal is wired yet. Never issue a gas write
+  // without a way to distinguish detector readiness from GATT acceptance.
+  const gasSupported = typeof waitForGasReconfiguration === "function";
+  const canSaveGas = gasSupported && !locked && gasTypeInput !== gasType &&
+    Number.isInteger(gasTypeInput) && GAS_TYPE_MAP[gasTypeInput] != null;
 
-      //* Read Full Scale
-      console.log("[DeviceSettings.jsx]  Reading Full Scale...");
-      const fullScaleValue = await readFullScale(device);
-      if (fullScaleValue !== null) {
-        setFullScale(fullScaleValue);
-        setFullScaleInput(String(fullScaleValue)); // set input field as well
-      } else {
-        setError("Failed to read Full Scale");
-      }
-
-      //* Read Alarm Level
-      console.log("[DeviceSettings.jsx]  Reading Alarm Level...");
-      const alarmValue = await readAlarmLevel(device);
-      if (alarmValue !== null) {
-        setAlarmLevel(alarmValue);
-        setAlarmLevelInput(String(alarmValue)); // set input field as well
-      } else {
-        setError("Failed to read Alarm Level");
-      }
-
-      //* Read Warn Level
-      const warnValue = await readWarnLevel(device);
-      if (warnValue !== null) {
-        setWarnLevel(warnValue);
-        setWarnLevelInput(String(warnValue)); // set input field as well
-      } else {
-        setError("Failed to read Warn Level");
-      }
-
-      //* Read Lowest Level
-      const lowestLevelValue = await readLowestLevel(device);
-      if (lowestLevelValue !== null) {
-        setLowestLevel(lowestLevelValue);
-        setLowestLevelInput(String(lowestLevelValue)); // set input field as well
-      } else {
-        setError("Failed to read Lowest Level");
-      }
-
-      //* Read Response Time
-      const responseTimeValue = await readResponseTime(device);
-      if (responseTimeValue !== null) {
-        setResponseTime(responseTimeValue);
-        setResponseTimeInput(String(responseTimeValue)); // set input field as well
-      } else {
-        setError("Failed to read Response Time");
-      }
-
-      //* Read Block Delay
-      const blockDelayValue = await readBlockDelay(device);
-      if (blockDelayValue !== null) {
-        setBlockDelay(blockDelayValue);
-        setBlockDelayInput(String(blockDelayValue)); // set input field as well
-      } else {
-        setError("Failed to read Block Delay");
-      }
-
-      //* Read Gas Type
-      const gasTypeValue = await readGasType(device);
-      if (gasTypeValue !== null) {
-        const value = Number(gasTypeValue);
-        setGasType(value);
-        setGasTypeInput(value); // editable copy
-
-        console.log("[GasType] state value:", gasType, typeof gasType);
-      } else {
-        setError("Failed to read Gas Type");
-      }
+  // Publish a single read pass. A failed field must never retain an old draft.
+  const applySettings = ({ values, missing }) => {
+    const sync = (label, setValue, setInput) => {
+      const value = values[label];
+      setValue(value ?? null);
+      setInput(value == null ? "" : String(value));
     };
+    sync("Full Scale", setFullScale, setFullScaleInput);
+    sync("Alarm Level", setAlarmLevel, setAlarmLevelInput);
+    sync("Warn Level", setWarnLevel, setWarnLevelInput);
+    sync("Lowest Level", setLowestLevel, setLowestLevelInput);
+    sync("Response Time", setResponseTime, setResponseTimeInput);
+    sync("Block Delay", setBlockDelay, setBlockDelayInput);
+    const gas = values["Gas Type"] ?? null;
+    setGasType(gas);
+    setGasTypeInput(gas);
+    setMissing(missing);
+  };
 
-    fetchSettings();
+  const refreshSettings = async (session, afterSave = false) => {
+    if (!session || session.device !== device || session.refreshing) return;
+    if (!device) {
+      setError("No BLE device connected");
+      return;
+    }
+
+    const isCurrent = () => sessionRef.current === session;
+    session.refreshing = true;
+    setError(null);
+    if (!afterSave) setReading(true);
+    try {
+      const pending = pendingSaves.get(device);
+      let requested = pending?.gas;
+      if (pending) {
+        const outcome = await pending.done;
+        if (!isCurrent()) return;
+        if (outcome === "unverified") {
+          setVerification("unverified");
+          setError("Detector reconfiguration could not be verified. Check the detector before reconnecting.");
+          return;
+        }
+        if (outcome === "writeFailed") {
+          pendingSaves.delete(device);
+          setError("Gas Type write failed. Detector settings are unverified.");
+          if (afterSave) return;
+          // A reopened Settings screen still needs its initial read.
+          requested = null;
+        }
+      }
+
+      const result = await fetchSettings(device, isCurrent);
+      if (!isCurrent()) return;
+      applySettings(result);
+      const actual = result.values["Gas Type"];
+      if (requested != null && actual != null && actual !== requested) {
+        setError(`Requested ${GAS_TYPE_MAP[requested]}. Detector returned ${GAS_TYPE_MAP[actual] ?? actual}.`);
+      }
+      const incomplete = requested != null && result.missing.length > 0;
+      setVerification(incomplete ? "incomplete" : null);
+      if (pending && !incomplete) pendingSaves.delete(device);
+      setReading(false);
+    } finally {
+      session.refreshing = false;
+    }
+  };
+
+  useEffect(() => {
+    const session = { device };
+    sessionRef.current = session;
+    setReading(true);
+    setSaving(null);
+    setMissing([]);
+    setVerification(null);
+    refreshSettings(session);
+    return () => { sessionRef.current = null; };
   }, [device]);
 
-  // * ------------------ Use Effect End ------------------
+  const saveSetting = async (save) => {
+    const session = sessionRef.current;
+    if (!device || session?.device !== device || session.refreshing || locked || pendingSaves.has(device)) return;
+    setSaving("setting");
+    const pending = { done: save() };
+    pendingSaves.set(device, pending);
+    try {
+      await pending.done;
+    } finally {
+      if (pendingSaves.get(device) === pending) pendingSaves.delete(device);
+      if (sessionRef.current === session) setSaving(null);
+    }
+  };
 
   // * -------------------------- writing ---------------------------
 
@@ -289,26 +342,29 @@ const DeviceSettings = ({ device }) => {
     }
   };
 
-  //! Gas Type writing make problem , try fix it later - need probably to cahnge method to not drop down!
-  //   const handleSaveGasType = async (newGasType) => {
-  //     if (!device) return;
+  const handleSaveGasType = async () => {
+    const session = sessionRef.current;
+    if (!device || session?.device !== device || session.refreshing || !canSaveGas || pendingSaves.has(device)) return;
+    const gas = gasTypeInput;
+    setSaving("gas");
+    const applyGas = async () => {
+      const written = await writeGasType(device, gas).catch(() => false);
+      if (!written) return "writeFailed";
 
-  //     console.log("[GasType] 💾 Writing gas type:", newGasType);
-
-  //     // UI update only
-  //     setGasType(newGasType);
-
-  //     const ok = await writeGasType(device, newGasType);
-
-  //     if (!ok) {
-  //       setError("Failed to write Gas Type");
-  //       return;
-  //     }
-
-  //     // ❗ IMPORTANT:
-  //     // Do NOT read anything after this
-  //     // Device needs time to reconfigure internally
-  //   };
+      try {
+        const ready = await waitForGasReconfiguration(device, gas);
+        return ready === true ? "ready" : "unverified";
+      } catch {
+        return "unverified";
+      }
+    };
+    pendingSaves.set(device, { gas, done: applyGas() });
+    try {
+      await refreshSettings(session, true);
+    } finally {
+      if (sessionRef.current === session) setSaving(null);
+    }
+  };
 
   // * ------------------End Writing--------------------------------------------
   return (
@@ -323,8 +379,26 @@ const DeviceSettings = ({ device }) => {
       >
         <Text style={styles.header}>Device Settings</Text>
         {error && <Text style={styles.error}>{error}</Text>}
-
-        {fullScale !== null ? (
+        {missing.length > 0 && (
+          <Text style={styles.error}>Failed to read {missing.join(", ")}.</Text>
+        )}
+        {reading && !error && <Text style={styles.text}>Reading Device Settings…</Text>}
+        {saving === "gas" && (
+          <View accessibilityLiveRegion="polite">
+            <ActivityIndicator color="#8ecbff" />
+            <Text style={styles.text}>Saving Gas Type and verifying settings…</Text>
+          </View>
+        )}
+        {missing.length > 0 && verification !== "unverified" && (
+          <TouchableOpacity
+            disabled={busy}
+            onPress={() => refreshSettings(sessionRef.current)}
+            style={styles.saveButton}
+          >
+            <Text style={styles.saveButtonText}>Read settings again</Text>
+          </TouchableOpacity>
+        )}
+        {!reading && fullScale !== null && (
           <View style={styles.row}>
             <View style={styles.colLabel}>
               <Text style={styles.label}>Full Scale:</Text>
@@ -337,6 +411,8 @@ const DeviceSettings = ({ device }) => {
             {/* Input field for edit full scale */}
             <View style={styles.colInput}>
               <TextInput
+                editable={!locked}
+                value={fullScaleInput}
                 onChangeText={setFullScaleInput}
                 keyboardType="number-pad"
                 //inputMode="numeric"
@@ -350,18 +426,17 @@ const DeviceSettings = ({ device }) => {
             {/* Save button */}
             <View style={styles.colButton}>
               <TouchableOpacity
-                onPress={handleSaveFullScale}
-                style={styles.saveButton}
+                disabled={locked}
+                onPress={() => saveSetting(handleSaveFullScale)}
+                style={[styles.saveButton, locked && styles.disabled]}
               >
                 <Text style={styles.saveButtonText}>Save</Text>
               </TouchableOpacity>
             </View>
           </View>
-        ) : !error ? (
-          <Text style={styles.text}>Reading Full Scale…</Text>
-        ) : null}
+        )}
 
-        {alarmLevel !== null ? (
+        {!reading && alarmLevel !== null && (
           <View style={styles.row}>
             <View style={styles.colLabel}>
               <Text style={styles.label}>Alarm Level:</Text>
@@ -373,6 +448,8 @@ const DeviceSettings = ({ device }) => {
 
             <View style={styles.colInput}>
               <TextInput
+                editable={!locked}
+                value={alarmLevelInput}
                 onChangeText={setAlarmLevelInput}
                 keyboardType="number-pad"
                 placeholder="edit value"
@@ -384,18 +461,17 @@ const DeviceSettings = ({ device }) => {
 
             <View style={styles.colButton}>
               <TouchableOpacity
-                onPress={handleSaveAlarmLevel}
-                style={styles.saveButton}
+                disabled={locked}
+                onPress={() => saveSetting(handleSaveAlarmLevel)}
+                style={[styles.saveButton, locked && styles.disabled]}
               >
                 <Text style={styles.saveButtonText}>Save</Text>
               </TouchableOpacity>
             </View>
           </View>
-        ) : !error ? (
-          <Text style={styles.text}>Reading Alarm Level…</Text>
-        ) : null}
+        )}
 
-        {warnLevel !== null ? (
+        {!reading && warnLevel !== null && (
           <View style={styles.row}>
             <View style={styles.colLabel}>
               <Text style={styles.label}>Warn Level:</Text>
@@ -407,6 +483,8 @@ const DeviceSettings = ({ device }) => {
 
             <View style={styles.colInput}>
               <TextInput
+                editable={!locked}
+                value={warnLevelInput}
                 onChangeText={setWarnLevelInput}
                 keyboardType="numeric"
                 placeholder="edit value"
@@ -418,18 +496,17 @@ const DeviceSettings = ({ device }) => {
 
             <View style={styles.colButton}>
               <TouchableOpacity
-                onPress={handleSaveWarnLevel}
-                style={styles.saveButton}
+                disabled={locked}
+                onPress={() => saveSetting(handleSaveWarnLevel)}
+                style={[styles.saveButton, locked && styles.disabled]}
               >
                 <Text style={styles.saveButtonText}>Save</Text>
               </TouchableOpacity>
             </View>
           </View>
-        ) : !error ? (
-          <Text style={styles.text}>Reading Warn Level…</Text>
-        ) : null}
+        )}
 
-        {lowestLevel !== null ? (
+        {!reading && lowestLevel !== null && (
           <View style={styles.row}>
             <View style={styles.colLabel}>
               <Text style={styles.label}>Lowest Level:</Text>
@@ -441,6 +518,8 @@ const DeviceSettings = ({ device }) => {
 
             <View style={styles.colInput}>
               <TextInput
+                editable={!locked}
+                value={lowestLevelInput}
                 onChangeText={setLowestLevelInput}
                 keyboardType="numeric"
                 placeholder="edit value"
@@ -452,18 +531,17 @@ const DeviceSettings = ({ device }) => {
 
             <View style={styles.colButton}>
               <TouchableOpacity
-                onPress={handleSaveLowestLevel}
-                style={styles.saveButton}
+                disabled={locked}
+                onPress={() => saveSetting(handleSaveLowestLevel)}
+                style={[styles.saveButton, locked && styles.disabled]}
               >
                 <Text style={styles.saveButtonText}>Save</Text>
               </TouchableOpacity>
             </View>
           </View>
-        ) : !error ? (
-          <Text style={styles.text}>Reading Lowest Level…</Text>
-        ) : null}
+        )}
 
-        {responseTime !== null ? (
+        {!reading && responseTime !== null && (
           <View style={styles.row}>
             <View style={styles.colLabel}>
               <Text style={styles.label}>Res Time:</Text>
@@ -475,6 +553,8 @@ const DeviceSettings = ({ device }) => {
 
             <View style={styles.colInput}>
               <TextInput
+                editable={!locked}
+                value={responseTimeInput}
                 onChangeText={setResponseTimeInput}
                 keyboardType="numeric"
                 placeholder="edit value"
@@ -486,18 +566,17 @@ const DeviceSettings = ({ device }) => {
 
             <View style={styles.colButton}>
               <TouchableOpacity
-                onPress={handleSaveResponseTime}
-                style={styles.saveButton}
+                disabled={locked}
+                onPress={() => saveSetting(handleSaveResponseTime)}
+                style={[styles.saveButton, locked && styles.disabled]}
               >
                 <Text style={styles.saveButtonText}>Save</Text>
               </TouchableOpacity>
             </View>
           </View>
-        ) : !error ? (
-          <Text style={styles.text}>Reading Response Time…</Text>
-        ) : null}
+        )}
 
-        {blockDelay !== null ? (
+        {!reading && blockDelay !== null && (
           <View style={styles.row}>
             <View style={styles.colLabel}>
               <Text style={styles.label}>Block Delay:</Text>
@@ -509,6 +588,8 @@ const DeviceSettings = ({ device }) => {
 
             <View style={styles.colInput}>
               <TextInput
+                editable={!locked}
+                value={blockDelayInput}
                 onChangeText={setBlockDelayInput}
                 keyboardType="numeric"
                 placeholder="edit value"
@@ -520,29 +601,34 @@ const DeviceSettings = ({ device }) => {
 
             <View style={styles.colButton}>
               <TouchableOpacity
-                onPress={handleSaveBlockDelay}
-                style={styles.saveButton}
+                disabled={locked}
+                onPress={() => saveSetting(handleSaveBlockDelay)}
+                style={[styles.saveButton, locked && styles.disabled]}
               >
                 <Text style={styles.saveButtonText}>Save</Text>
               </TouchableOpacity>
             </View>
           </View>
-        ) : !error ? (
-          <Text style={styles.text}>Reading Block Delay…</Text>
-        ) : null}
+        )}
 
-        {gasType !== null ? (
+        {!reading && gasType !== null && (
           <View style={styles.row}>
             <View style={styles.labelContainer}>
-              <Text style={styles.label}>Gas Type:</Text>
+              <Text style={styles.label}>Gas Type</Text>
+              <Text style={styles.label}>Last read</Text>
+              <Text style={styles.value}>{GAS_TYPE_MAP[gasType] ?? `Unknown (${gasType})`}</Text>
             </View>
 
             <View style={styles.pickerWrapper}>
               <Picker
+                enabled={!locked}
                 selectedValue={gasTypeInput}
-                onValueChange={(v) => setGasTypeInput(v)}
+                onValueChange={setGasTypeInput}
                 style={styles.picker}
               >
+                {GAS_TYPE_MAP[gasType] == null && (
+                  <Picker.Item label={`Unknown (${gasType})`} value={gasType} />
+                )}
                 {Object.keys(GAS_TYPE_MAP).map((key) => (
                   <Picker.Item
                     key={key}
@@ -551,18 +637,28 @@ const DeviceSettings = ({ device }) => {
                   />
                 ))}
               </Picker>
-
-              {/* <TouchableOpacity
-              onPress={() => handleSaveGasType(gasTypeInput)}
-              style={styles.saveButton}
-            >
-              <Text style={styles.saveButtonText}>Save</Text>
-            </TouchableOpacity> */}
+            </View>
+            <View style={styles.colButton}>
+              <TouchableOpacity
+                accessibilityLabel="Save Gas Type"
+                disabled={!canSaveGas}
+                onPress={handleSaveGasType}
+                style={[styles.saveButton, !canSaveGas && styles.disabled]}
+              >
+                {saving === "gas" ? (
+                  <ActivityIndicator color="#ffffff" size="small" />
+                ) : (
+                  <Text style={styles.saveButtonText}>Save</Text>
+                )}
+              </TouchableOpacity>
             </View>
           </View>
-        ) : !error ? (
-          <Text style={styles.text}>Reading Gas Type…</Text>
-        ) : null}
+        )}
+        {!reading && gasType != null && !gasSupported && gasTypeInput !== gasType && (
+          <Text style={styles.text}>
+            Gas Type was not saved. Detector readiness verification is unavailable.
+          </Text>
+        )}
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -699,6 +795,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
 
+  disabled: { opacity: 0.45 },
+
   saveButtonText: {
     color: "#ffffff",
     fontSize: 13,
@@ -709,8 +807,7 @@ const styles = StyleSheet.create({
   // Why:
   // - Kept because Gas Type row uses a different JSX structure.
   labelContainer: {
-    flexDirection: "row",
-    alignItems: "center",
+    alignItems: "flex-start",
     width: 92,
   },
 

@@ -8,7 +8,9 @@ import VideoStream from "../Video/VideoStream"; // Same video stream component u
 import SourceDeviceInfo from "./SourceDeviceInfo/SourceDeviceInfo"; // New component for Source device information
 import GenericAccess from "../Tabs/GenericAccess/GenericAccess"; // Same generic access component used by Detector Tabs
 import SourceEnvironmental from "./SourceEnvironmental/SourceEnvironmental"; // New component for Source environmental sensing
-import SourceAlertNotification, { sourceStatusLabel } from "./SourceAlertNotification/SourceAlertNotification";
+import SourceAlertNotification, {
+  sourceStatusLabel,
+} from "./SourceAlertNotification/SourceAlertNotification";
 import { StatusBanner } from "../AlertBanner/AlertBanner";
 import SourceMediaControl from "./SourceMediaControl/SourceMediaControl"; // New component for Source media control
 import SourceSettings from "./SourceSettings/SourceSettings";
@@ -113,7 +115,8 @@ const SourceTabs = ({ device }) => {
           {TabButton("mediaControl", "Source Control")}
           {TabButton("settings", "Settings")}
           {TabButton("diagnostics", "Diagnostics")}
-          {TabButton("environmental", "Env Sensing")}
+          {/* {TabButton("environmental", "Env Sensing")} */}{" "}
+          {/* Temporarily hidden for customer version */}
           {TabButton("alert", "Alerts")}
           {TabButton("genericAccess", "Generic Access")}
         </HorizontalTabBar>
