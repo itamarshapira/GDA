@@ -92,9 +92,12 @@ function navbar(options = {}) {
     } },
     "../../services/loginService": {},
   }, {
-    console: { log() {} }, setTimeout: () => 1, clearTimeout() {},
+    __DEV__: !!options.logs,
+    console: { log: message => options.logs?.push(message) }, setTimeout: () => 1, clearTimeout() {},
+    Date: options.clock || Date,
   });
   const props = {
+    onCameraToggle: () => calls.push("toggle"),
     onBleConnected: (_, type) => calls.push(`connected:${type}`),
     onBleDisconnected: () => calls.push("disconnected"),
   };
@@ -106,6 +109,8 @@ function navbar(options = {}) {
   render();
   return {
     calls, locationCalls: l.calls, render,
+    dashboard: value => { props.dashboardDevice = value ? device : null; render(); },
+    logo: () => find(render(), node => node.type === "Button" && node.children[0]?.type === "Image").props.onPress(),
     welcome: () => ref.current.startConnection(),
     pressNavbar,
     select: () => find(render(), node => node.type === "List").props.renderItem({ item: device }).props.onPress(),
@@ -113,6 +118,39 @@ function navbar(options = {}) {
     unmount: h.unmount,
   };
 }
+
+test("Five logo taps within three seconds are scoped to the authenticated dashboard", async () => {
+  let now = 0;
+  const logs = [];
+  const h = navbar({ logs, clock: class extends Date { static now() { return now; } } });
+  const tap = count => { for (let i = 0; i < count; i++) h.logo(); };
+  const toggles = () => h.calls.filter(call => call === "toggle").length;
+  tap(5);
+  await h.welcome();
+  await h.select();
+  tap(5);
+  assert.equal(toggles(), 0);
+  h.dashboard(true);
+  tap(4);
+  now = 3001;
+  tap(1);
+  assert.equal(toggles(), 0);
+  now += 3000;
+  tap(4);
+  assert.equal(toggles(), 1);
+  tap(4);
+  assert.equal(toggles(), 1);
+  h.dashboard(false);
+  h.dashboard(true);
+  tap(1);
+  assert.equal(toggles(), 1);
+  tap(4);
+  assert.equal(toggles(), 2);
+  assert(logs.includes("[AdminMode] Tap sequence expired"));
+  assert.deepEqual(logs.filter(line => String(line).startsWith("[AdminMode] Logo tap")).slice(-5),
+    [1, 2, 3, 4, 5].map(count => `[AdminMode] Logo tap ${count}/5`));
+  h.unmount();
+});
 
 test("Mount never prompts; Welcome and Navbar connect use identical ordered checks", async () => {
   for (const entry of ["welcome", "pressNavbar"]) {

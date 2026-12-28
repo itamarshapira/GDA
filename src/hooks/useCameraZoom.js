@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 const ZOOM_TIMEOUT_MS = 15000;
 const ZOOM_TIMEOUT_MESSAGE = "Timed out waiting for camera configuration and video recovery.";
@@ -10,7 +10,7 @@ function validFlips(value) {
 }
 
 // Keep the request alive when the controls unmount but the camera stays open.
-export default function useCameraZoom(wifiStatus, deviceLabel, session) {
+export default function useCameraZoom(wifiStatus, deviceLabel, session, cameraToggleRef) {
   // Current camera FoV confirmed by the Raspberry Pi.
   // null means the actual camera state is not known yet.
   const [cameraFov, setCameraFov] = useState(null);
@@ -25,7 +25,40 @@ export default function useCameraZoom(wifiStatus, deviceLabel, session) {
   const activeZoom = useRef(null);
   const nextZoomId = useRef(0);
   const zoomBusy = zoomRequest !== null;
-  const zoomAvailable = wifiStatus.status === "matched";
+  // The dashboard owns the selection even while Settings hides the camera.
+  // Each switch gets a distinct token so old page events cannot release its lock.
+  const [selection, setSelection] = useState(null);
+  const mode = selection?.session === session ? selection : null;
+  const modeRef = useRef(null);
+  const [loadingMode, setLoadingMode] = useState(false);
+  const zoomAvailable = wifiStatus.status === "matched" && !loadingMode;
+
+  const switchMode = (admin) => {
+    if (__DEV__) console.log(`[AdminMode] Requested ${admin ? "Admin" : "Normal"} Mode`);
+    if (activeZoom.current || modeRef.current !== mode) {
+      if (__DEV__) console.log(activeZoom.current
+        ? "[AdminMode] Transition ignored: camera configuration pending"
+        : "[AdminMode] Transition ignored: stale mode request");
+      return;
+    }
+    if (__DEV__ && !admin) console.log("[AdminMode] Exiting Admin Mode");
+    const next = { session, admin };
+    modeRef.current = next;
+    setLoadingMode(true);
+    setSelection(next);
+  };
+
+  useLayoutEffect(() => {
+    modeRef.current = null;
+    setSelection(null);
+    setLoadingMode(false);
+  }, [session]);
+
+  useLayoutEffect(() => {
+    if (!cameraToggleRef) return;
+    cameraToggleRef.current = () => switchMode(!mode?.admin);
+    return () => { cameraToggleRef.current = null; };
+  });
 
   // Both controls use the existing WebView request slot, timer and ID sequence.
   const finishRequest = (id, result) => {
@@ -60,7 +93,7 @@ export default function useCameraZoom(wifiStatus, deviceLabel, session) {
 
   const startRequest = (change) => {
     // Lock immediately, including two taps before React renders disabled buttons.
-    if (activeZoom.current || !zoomAvailable) return;
+    if (activeZoom.current || !zoomAvailable || modeRef.current !== mode) return;
     const startedAt = Date.now();
     const request = { id: ++nextZoomId.current, ...change, deadline: startedAt + ZOOM_TIMEOUT_MS };
     const timer = setTimeout(
@@ -141,6 +174,17 @@ export default function useCameraZoom(wifiStatus, deviceLabel, session) {
   };
 
   return {
+    cameraMode: {
+      admin: !!mode?.admin,
+      switching: loadingMode,
+      onLoading: () => {
+        if (modeRef.current === mode) setLoadingMode(true);
+      },
+      onReady: () => {
+        if (modeRef.current === mode) setLoadingMode(false);
+      },
+      onExit: () => switchMode(false),
+    },
     zoomRequest,
     handleZoomResult,
     cancelZoom,

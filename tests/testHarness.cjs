@@ -7,6 +7,7 @@ const path = require("node:path");
 const babel = require("@babel/core");
 
 function load(relative, mocks, globals = {}) {
+  globals = { __DEV__: false, ...globals };
   const filename = path.resolve(__dirname, "..", relative);
   const { code } = babel.transformSync(fs.readFileSync(filename, "utf8"), {
     filename, configFile: false, babelrc: false,

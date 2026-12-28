@@ -58,6 +58,32 @@ const getDeviceTypeFromName = (deviceName = "") => {
 };
 
 const Navbar = forwardRef((props, ref) => {
+  const logoTaps = useRef(null);
+  useEffect(() => {
+    if (__DEV__ && logoTaps.current) console.log("[AdminMode] Tap sequence reset: dashboard changed");
+    logoTaps.current = null;
+  }, [props.dashboardDevice]);
+
+  const handleLogoPress = () => {
+    if (!props.dashboardDevice || props.dashboardDevice !== connectedDeviceRef.current ||
+        bleActionInProgressRef.current) {
+      if (__DEV__) console.log("[AdminMode] Tap ignored: dashboard unavailable or connection changing");
+      return;
+    }
+    const now = Date.now();
+    // The three-second window starts with the first tap. No timer to clean up.
+    if (!logoTaps.current || now - logoTaps.current.start > 3000) {
+      if (__DEV__ && logoTaps.current) console.log("[AdminMode] Tap sequence expired");
+      logoTaps.current = { start: now, count: 0 };
+    }
+    logoTaps.current.count++;
+    if (__DEV__) console.log(`[AdminMode] Logo tap ${logoTaps.current.count}/5`);
+    if (logoTaps.current.count === 5) {
+      logoTaps.current = null;
+      if (__DEV__) console.log("[AdminMode] Tap sequence reset: gesture complete");
+      props.onCameraToggle();
+    }
+  };
   // props.onBleConnected, props.onBleDisconnected from App.js to inform connection state of BLE
   const [isBluetoothOn, setIsBluetoothOn] = useState(false); // Bluetooth icon state
   const [connectedDevice, setConnectedDevice] = useState(null); // Connected device state
@@ -495,10 +521,14 @@ const Navbar = forwardRef((props, ref) => {
       end={{ x: 1, y: 0 }}
       style={styles.container}
     >
-      <Image
-        source={require("../../../assets/wideLogo.png")}
-        style={styles.logo}
-      />
+      <TouchableOpacity
+        activeOpacity={1}
+        disabled={!props.dashboardDevice}
+        onPress={handleLogoPress}
+        style={{ alignSelf: "flex-start" }}
+      >
+        <Image source={require("../../../assets/wideLogo.png")} style={styles.logo} />
+      </TouchableOpacity>
 
       {/* Loading / scanning / connecting status */}
       {connectionPhase && (

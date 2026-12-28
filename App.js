@@ -30,6 +30,8 @@ export default function App() {
   // The ref exposes only a connect action; BLE permissions, scanning, and the picker
   // remain owned by Navbar. React clears the handle if Navbar unmounts.
   const navbarRef = useRef(null);
+  // Only the mounted, authenticated dashboard exposes a camera toggle.
+  const cameraToggleRef = useRef(null);
 
   const handleWelcomeConnect = () => {
     // Welcome must never act as a disconnect button. Navbar also checks its current
@@ -62,6 +64,8 @@ if (showAnimatedSplash) {
       />
       <Navbar
         ref={navbarRef}
+        dashboardDevice={isConnected && isLoggedIn ? connectedDevice : null}
+        onCameraToggle={() => cameraToggleRef.current?.()}
         onBleConnected={(device, type) => {
         setConnectedDevice(device); // Store the connected BLE device
         setDeviceType(type); // Store the detected device type (detector or source)
@@ -86,9 +90,9 @@ if (showAnimatedSplash) {
       {isConnected ? (
           isLoggedIn ? ( // If connected and logged in, show Tabs or SourceTabs based on device type
               deviceType === "source" ? (
-                <SourceTabs device={connectedDevice} /> // Render SourceTabs if the connected device is a source
+                <SourceTabs device={connectedDevice} cameraToggleRef={cameraToggleRef} />
               ) : ( // Render Tabs if the connected device is a detector
-                <Tabs device={connectedDevice} /> // Pass the BLE device to Tabs
+                <Tabs device={connectedDevice} cameraToggleRef={cameraToggleRef} />
               )  
           ) : ( // If connected but not logged in, show Login1
             <Login1

@@ -16,7 +16,7 @@ import useDeviceInformation from "../../hooks/useDeviceInformation";
 import useWifiSsidDiagnostics from "../../hooks/useWifiSsidDiagnostics";
 import useCameraZoom from "../../hooks/useCameraZoom";
 
-const Tabs = ({ device }) => {
+const Tabs = ({ device, cameraToggleRef }) => {
   // Session-owned Info read and Wi-Fi monitor survive tab/video remounts. Share
   // the same BLE result with Info and the header; neither child reads it again.
   const deviceInformation = useDeviceInformation(
@@ -36,7 +36,8 @@ const Tabs = ({ device }) => {
     cancelZoom,
     zoomControls,
     isZoomPending,
-  } = useCameraZoom(wifiStatus, "Detector", device);
+    cameraMode,
+  } = useCameraZoom(wifiStatus, "Detector", device, cameraToggleRef);
 
   const TabButton = (id, label) => {
     const isActive = selectedTab === id;
@@ -82,6 +83,7 @@ const Tabs = ({ device }) => {
       {selectedTab !== "settings" && (
         <View style={styles.videoContainer}>
           <VideoStream
+            cameraMode={cameraMode}
             wifiStatus={wifiStatus}
             zoomRequest={zoomRequest}
             onZoomResult={handleZoomResult}

@@ -2,13 +2,14 @@
   VideoStream.jsx
   App opens VideoStream
 → WebView loads the authentication warm-up URL for /live.html
-→ onLoadEnd switches to the normal /live.html URL
+→ onLoadEnd switches to the selected camera page
 → the camera page manages the stream
 Page load events do not confirm authentication, fresh frames, or the applied FoV.
 */
 
-import React, { useEffect, useState, useRef } from "react";
+import React, { useEffect, useLayoutEffect, useState, useRef } from "react";
 import {
+  ActivityIndicator,
   View,
   StyleSheet,
   Text,
@@ -24,16 +25,33 @@ import { LinearGradient } from "expo-linear-gradient";
 
 // First URL: used only to "warm up" authentication.
 // Warning: username/password in URL can appear in logs, so this is for testing/workaround.
-const AUTH_WARMUP_URL = "http://fgcam:admin@10.42.0.1/live.html";
+// Normal camera authentication.
+const USER_AUTH_WARMUP_URL = "http://fgcam:admin@10.42.0.1/live.html";
+
+// Admin camera authentication — development only.
+const ADMIN_AUTH_WARMUP_URL = "http://admin:admin@10.42.0.1/admin/live.html";
 
 // Second URL: the real page we want to show after auth is accepted.
-const VIDEO_URL = "http://10.42.0.1/live.html";
+const CAMERA_ORIGIN = "http://10.42.0.1";
+const VIDEO_URL = CAMERA_ORIGIN + "/live.html";
+const ADMIN_URL = CAMERA_ORIGIN + "/admin/live.html";
 
 const VideoStream = ({
+  cameraMode,
   wifiStatus = { status: "unknown", reason: "checking" },
   zoomRequest = null,
   onZoomResult,
 }) => {
+  const admin = cameraMode?.admin === true;
+  const targetUrl = admin ? ADMIN_URL : VIDEO_URL;
+  // Select authentication credentials according to camera mode.
+  const AUTH_WARMUP_URL = admin ? ADMIN_AUTH_WARMUP_URL : USER_AUTH_WARMUP_URL;
+  const previousAdmin = useRef(admin);
+  const currentKey = useRef(0);
+  const [adminVerified, setAdminVerified] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const adminActive = admin && adminVerified;
+  const verification = useRef(0);
   const [currentUrl, setCurrentUrl] = useState(AUTH_WARMUP_URL); // WebView first loads the auth warm-up URL.
   const [videoKey, setVideoKey] = useState(0); // Key to force WebView reload when URL changes.
 
@@ -258,10 +276,32 @@ const VideoStream = ({
 
   const refreshVideo = () => {
     readGeneration.current++;
+    setLoadFailed(false);
+    setAdminVerified(false);
+    if (admin) cameraMode.onLoading();
     // This function can be called to refresh the video stream, re-triggering the auth warm-up process.
     console.log("[VideoStream] Refreshing video with auth warm-up");
     setCurrentUrl(AUTH_WARMUP_URL);
-    setVideoKey((prev) => prev + 1);
+    setVideoKey(++currentKey.current);
+  };
+  useLayoutEffect(() => {
+    if (previousAdmin.current !== admin) {
+      previousAdmin.current = admin;
+      refreshVideo();
+    }
+  }, [admin]);
+
+  const failAdmin = (reason) => {
+    if (!admin || videoKey !== currentKey.current) return;
+    if (__DEV__) console.log(`[AdminMode] Admin verification failed: ${reason}. Falling back to Normal Mode`);
+    // HTTP errors can be followed by a load event for the same error document.
+    currentKey.current++;
+    setAdminVerified(false);
+    cameraMode.onExit();
+    Alert.alert(
+      "Admin camera unavailable",
+      "Could not verify the admin page. Returning to the normal camera.",
+    );
   };
   // Remember the last confirmed Wi-Fi status.
   // "unknown" is ignored because it can occur during normal checks.
@@ -286,7 +326,11 @@ const VideoStream = ({
     }
   }, [wifiStatus.status]);
 
-  const [videoError, setVideoError] = useState(false); // State to track video errors
+  // The one-time startup timer can fire after a mode change.
+  const refreshRef = useRef(refreshVideo);
+  useLayoutEffect(() => {
+    refreshRef.current = refreshVideo;
+  });
 
   useEffect(() => {
     console.log("🧩 [VideoStream] mounted");
@@ -296,16 +340,12 @@ const VideoStream = ({
     const autoRefreshTimer = setTimeout(() => {
       console.log("[VideoStream] Auto refresh once after mount");
 
-      // Start again from the auth warm-up URL.
-      readGeneration.current++;
-      setCurrentUrl(AUTH_WARMUP_URL);
-
-      // Force WebView to fully remount.
-      setVideoKey((prev) => prev + 1);
+      refreshRef.current();
     }, 1000);
 
     return () => {
       clearTimeout(autoRefreshTimer);
+      currentKey.current++;
       readGeneration.current++;
       console.log("🧹 [VideoStream] unmounted");
     };
@@ -326,7 +366,7 @@ const VideoStream = ({
         ]}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
-        style={styles.cameraCard}
+        style={adminActive ? [styles.cameraCard, styles.adminCard] : styles.cameraCard}
       >
         {/* Top row above the video */}
         <View style={styles.cameraHeader}>
@@ -337,6 +377,18 @@ const VideoStream = ({
               <View style={styles.liveDot} />
               <Text style={styles.liveText}>LIVE</Text>
             </View>
+            {adminActive && (
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Exit Admin Mode"
+                style={styles.adminBadge}
+                onPress={cameraMode.onExit}
+                accessibilityState={{ disabled: !!zoomRequest }}
+                disabled={!!zoomRequest}
+              >
+                <Text style={styles.adminText}>ADMIN</Text>
+              </TouchableOpacity>
+            )}
 
             {/* Wi-Fi status — preserves existing connection logic */}
             <TouchableOpacity
@@ -384,6 +436,17 @@ const VideoStream = ({
             // The key/phase and timestamp distinguish a requested refresh from
             // an actual page navigation. Neither event confirms the camera FoV.
             onLoadStart={() => {
+              if (videoKey !== currentKey.current) return;
+              verification.current++;
+              setLoadFailed(false);
+              if (__DEV__) {
+                const phase = currentUrl === AUTH_WARMUP_URL ? "Authentication warm-up" : "Camera page";
+                console.log(`[AdminMode] ${phase}: ${admin ? "Admin" : "Normal"} Mode`);
+              }
+              if (admin) {
+                setAdminVerified(false);
+                cameraMode.onLoading();
+              }
               console.log("VideoStream.jsx: Page load started:", {
                 videoKey,
                 phase:
@@ -393,6 +456,37 @@ const VideoStream = ({
             }}
             // Read the actual FoV after the camera page loads.
             onLoad={(event) => {
+              if (videoKey !== currentKey.current) return;
+              if (admin) {
+                // Both phases now load the protected page. Android can coalesce
+                // the clean navigation, so verify the actual document in either phase.
+                const url = event.nativeEvent.url;
+                if (url !== ADMIN_URL && url !== ADMIN_AUTH_WARMUP_URL) {
+                  return failAdmin("unexpected navigation");
+                }
+                const check = ++verification.current;
+                webViewRef.current?.injectJavaScript(`
+                  (() => {
+                    const page = new URL(location.href);
+                    page.username = "";
+                    page.password = "";
+                    const status = performance.getEntriesByType?.("navigation")?.[0]?.responseStatus;
+                    const ok = page.href === ${JSON.stringify(ADMIN_URL)} &&
+                      (!status || (status >= 200 && status < 300)) &&
+                      !!document.getElementById("player");
+                    window.ReactNativeWebView.postMessage(JSON.stringify({
+                      type: "admin-page", key: ${videoKey}, check: ${check}, ok
+                    }));
+                  })();
+                  true;
+                `);
+                return;
+              }
+              if (currentUrl === VIDEO_URL || event.nativeEvent.url === VIDEO_URL ||
+                  event.nativeEvent.url === USER_AUTH_WARMUP_URL) {
+                if (__DEV__ && cameraMode?.switching) console.log("[AdminMode] Normal Mode active");
+                cameraMode?.onReady();
+              }
               if (
                 onZoomResult &&
                 wifiMatched &&
@@ -403,6 +497,7 @@ const VideoStream = ({
               }
             }}
             onLoadEnd={() => {
+              if (videoKey !== currentKey.current) return;
               console.log(
                 "VideoStream.jsx: Page load ended (FoV unverified):",
                 {
@@ -415,16 +510,45 @@ const VideoStream = ({
 
               if (currentUrl === AUTH_WARMUP_URL) {
                 console.log(
-                  "VideoStream.jsx: Warm-up navigation ended, switching to normal URL",
+                  "VideoStream.jsx: Warm-up navigation ended, switching to camera page",
                 );
-                setCurrentUrl(VIDEO_URL);
+                setCurrentUrl(targetUrl);
               }
             }}
             // Receive the camera configuration from the WebView.
             onMessage={(event) => {
-              const result = JSON.parse(event.nativeEvent.data);
+              if (videoKey !== currentKey.current) return;
+              let result;
+              try {
+                result = JSON.parse(event.nativeEvent.data);
+              } catch {
+                return;
+              }
+              if (!result?.type) return;
+              if (result.type === "admin-page") {
+                // Android's WebMessageListener reports sourceOrigin, while the
+                // legacy bridge reports the full URL. Path is checked in-page above.
+                const source = event.nativeEvent.url;
+                const fromCamera = source === CAMERA_ORIGIN || source === CAMERA_ORIGIN + "/" ||
+                  source === ADMIN_URL || source === ADMIN_AUTH_WARMUP_URL;
+                if (!admin || result.key !== videoKey || result.check !== verification.current || !fromCamera) {
+                  if (__DEV__) console.log("[AdminMode] Verification ignored: stale request or unexpected source");
+                  return;
+                }
+                verification.current++;
+                if (result.ok !== true) return failAdmin("protected document or player check failed");
+                if (__DEV__) console.log("[AdminMode] Admin page verification passed. Admin Mode active");
+                setAdminVerified(true);
+                cameraMode.onReady();
+                if (onZoomResult && wifiMatched && !zoomRequest)
+                  readCameraFov();
+                return;
+              }
               // Discard a page-load read superseded by a zoom or a newer read.
-              if (result.type === "camera-fov-read" && result.generation !== readGeneration.current) {
+              if (
+                result.type === "camera-fov-read" &&
+                result.generation !== readGeneration.current
+              ) {
                 return;
               }
 
@@ -432,15 +556,38 @@ const VideoStream = ({
               onZoomResult?.(result);
             }}
             onHttpError={(event) => {
+              if (videoKey !== currentKey.current) return;
+              if (admin) {
+                const status = Number(event.nativeEvent.statusCode);
+                const reason = status === 401 || status === 403
+                  ? "authentication or authorization failed"
+                  : "camera HTTP error";
+                return failAdmin(`${reason} (${status})`);
+              }
               console.log(
                 "[WebView] HTTP error:",
                 event.nativeEvent.statusCode,
               );
             }}
             onError={(event) => {
-              console.log("[WebView] Error:", event.nativeEvent);
+              if (videoKey !== currentKey.current) return;
+              // A transport failure may be temporary. Recheck the selected page
+              // on manual refresh or Wi-Fi recovery before showing ADMIN again.
+              verification.current++;
+              setLoadFailed(true);
+              if (__DEV__) console.log("[AdminMode] Camera load failed. Waiting for refresh");
+              if (admin) setAdminVerified(false);
+              console.log("[WebView] Error code:", event.nativeEvent.code);
             }}
           />
+          {cameraMode?.switching && !loadFailed && !adminActive && (
+            <View pointerEvents="none" style={styles.modeProgress} accessibilityLiveRegion="polite">
+              <ActivityIndicator size="small" color="#ffc04a" />
+              <Text style={styles.modeText}>
+                {admin ? "Switching to Admin Mode..." : "Switching to Normal Mode..."}
+              </Text>
+            </View>
+          )}
         </View>
       </LinearGradient>
     </View>
@@ -516,6 +663,24 @@ const styles = StyleSheet.create({
     backgroundColor: "#00d46a",
     marginRight: 8,
   },
+  adminCard: { borderColor: "rgba(255, 183, 54, 0.8)" },
+  modeProgress: {
+    position: "absolute", top: 10, alignSelf: "center",
+    flexDirection: "row", alignItems: "center", gap: 8,
+    backgroundColor: "rgba(7,17,31,0.92)", borderRadius: 14,
+    paddingHorizontal: 12, paddingVertical: 6,
+  },
+  modeText: { color: "#fff", fontSize: 12, fontWeight: "700" },
+  adminBadge: {
+    marginLeft: 6,
+    paddingHorizontal: 7,
+    paddingVertical: 5,
+    borderRadius: 9,
+    backgroundColor: "#ffb632",
+    borderWidth: 1,
+    borderColor: "rgba(245,158,11,0.45)",
+  },
+  adminText: { color: "#201504", fontSize: 12, fontWeight: "900", letterSpacing: 0.5 },
 
   liveText: {
     color: "#ffffff",

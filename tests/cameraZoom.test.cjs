@@ -13,11 +13,15 @@ const quiet = { log() {}, warn() {} };
 const button = (tree, label) => find(tree, node =>
   node.type === "Button" && find(node, child => child.children.includes(label)));
 
-function camera() {
+function camera(dev = false) {
+  const logs = [];
   const h = hooks(), video = hooks(), timers = new Map();
+  const toggle = { current: null }, alerts = [];
   const wifiStatus = { status: "matched" };
   const globals = {
-    console: quiet, Date: class extends Date { static now() { return 1000; } },
+    __DEV__: dev,
+    console: { ...quiet, log: (...args) => logs.push(JSON.stringify(args)) },
+    Date: class extends Date { static now() { return 1000; } },
     setTimeout: (fn, ms) => { timers.set(ms, fn); return fn; },
     clearTimeout: fn => {
       for (const [ms, callback] of timers) if (fn === callback) timers.delete(ms);
@@ -28,7 +32,7 @@ function camera() {
     react: h.react, "react-native": native, "@expo/vector-icons": icons,
   }).default;
   const Video = load("src/components/Video/VideoStream.jsx", {
-    react: video.react, "react-native": native, "@expo/vector-icons": icons,
+    react: video.react, "react-native": { ...native, Alert: { alert: (...args) => alerts.push(args) } }, "@expo/vector-icons": icons,
     "react-native-webview": { WebView: "WebView" },
     "react-native-android-open-settings": {}, "expo-linear-gradient": {},
   }, globals).default;
@@ -37,8 +41,9 @@ function camera() {
   const post = deferred();
   let web, frames = 20, sample;
   const page = {
-    AbortController, Date: globals.Date,
-    window: { ReactNativeWebView: { postMessage: data => web.onMessage({ nativeEvent: { data } }) } },
+    AbortController, URL, Date: globals.Date,
+    location: {}, performance: { getEntriesByType: () => [{ responseStatus: 200 }] },
+    window: { ReactNativeWebView: { postMessage: data => web.onMessage({ nativeEvent: { data, url: web.source.uri } }) } },
     document: { getElementById: id => id === "player" && ({
       getVideoPlaybackQuality: () => ({ totalVideoFrames: frames }),
     }) },
@@ -51,15 +56,20 @@ function camera() {
     },
   };
   const render = () => {
-    const zoom = h.render(() => useZoom(wifiStatus, "Detector"));
+    const zoom = h.render(() => useZoom(wifiStatus, "Detector", undefined, toggle));
     const tree = video.render(() => Video({
+      cameraMode: zoom.cameraMode,
       wifiStatus, zoomRequest: zoom.zoomRequest, onZoomResult: zoom.handleZoomResult,
     }));
     web = find(tree, node => node.type === "WebView").props;
+    page.location.href = web.source.uri;
     web.ref.current = { injectJavaScript: code => vm.runInNewContext(code, page) };
     const controls = Control(zoom.zoomControls);
     return {
-      ...zoom, web, controls,
+      ...zoom, web, controls, badge: button(tree, "ADMIN")?.props,
+      card: tree.children[0].props.style,
+      transition: find(tree, n => n.type === "Text" && n.children[0]?.startsWith?.("Switching to"))?.children[0],
+      refresh: find(tree, node => node.type === "Button" && node.children[0]?.props?.name === "refresh").props.onPress,
       axis: index => find(controls, node => node.type === "Switch" &&
         node.props.accessibilityLabel === (index ? "Vertical Flip" : "Horizontal Flip"))?.props,
       save: button(controls, "Save")?.props,
@@ -70,13 +80,160 @@ function camera() {
   render().web.onLoadEnd();
   render();
   return {
-    render, wifiStatus, timers, calls, config, post,
+    render, wifiStatus, timers, calls, config, post, toggle, alerts, page, logs,
     frame: count => { frames = count; sample(); },
     sampling: () => !!sample,
     confirm: fov => post.resolve({ ok: true, json: async () => ({ Media: { Video: { FOV: fov } } }) }),
     unmount: () => { h.unmount(); video.unmount(); },
   };
 }
+
+const normalUrl = "http://10.42.0.1/live.html";
+const adminUrl = "http://10.42.0.1/admin/live.html";
+
+test("Admin warm-up alone can verify the player via Android origin-only messages", async () => {
+  for (const dev of [true, false]) {
+    const c = camera(dev);
+    const normal = c.render().card;
+    c.toggle.current();
+    c.render();
+    const warm = c.render();
+    warm.web.onLoadStart();
+    assert.equal(warm.transition, "Switching to Admin Mode...");
+    assert(!warm.badge);
+    assert.equal(warm.card, normal);
+    let reply;
+    const send = c.page.window.ReactNativeWebView.postMessage;
+    c.page.window.ReactNativeWebView.postMessage = data => { reply = data; };
+    warm.web.onLoad({ nativeEvent: { url: warm.web.source.uri } });
+    warm.web.onLoadEnd();
+    const clean = c.render();
+    assert(!clean.badge);
+    assert.equal(clean.web.source.uri, adminUrl);
+    c.page.window.ReactNativeWebView.postMessage = send;
+    const deliver = url => clean.web.onMessage({ nativeEvent: { data: reply, url } });
+    deliver("http://10.42.0.10");
+    assert(!c.render().badge);
+    deliver(new URL(adminUrl).origin);
+    await flush();
+    const active = c.render();
+    assert(active.badge);
+    assert.equal(active.transition, undefined);
+    assert.equal(active.card[1].borderColor, "rgba(255, 183, 54, 0.8)");
+    assert.equal(active.zoomControls.cameraFov, 100);
+    active.badge.onPress();
+    assert.equal(c.render().transition, "Switching to Normal Mode...");
+    const normalWarm = c.render().web;
+    normalWarm.onLoad({ nativeEvent: { url: normalUrl } });
+    normalWarm.onLoadEnd();
+    const done = c.render();
+    assert.equal(done.card, normal);
+    assert(!done.badge && !done.transition);
+    assert.equal(c.logs.some(line => line.includes("[AdminMode]")), dev);
+    assert(!c.logs.some(line => line.includes("http") || line.includes("@")));
+    if (dev) {
+      assert(c.logs.some(line => line.includes("Admin Mode active")));
+      assert(c.logs.some(line => line.includes("Exiting Admin Mode")));
+    }
+    c.unmount();
+  }
+});
+
+test("Origin alone cannot verify an old document, wrong path or denied admin page", () => {
+  for (const failure of ["stale", "path", "status"]) {
+    const c = camera(true);
+    c.toggle.current();
+    const web = finishWarmup(c, adminUrl);
+    let reply;
+    c.page.window.ReactNativeWebView.postMessage = data => { reply = data; };
+    if (failure === "path") c.page.location.href = normalUrl;
+    if (failure === "status") c.page.performance.getEntriesByType = () => [{ responseStatus: 401 }];
+    web.onLoad({ nativeEvent: { url: adminUrl } });
+    if (failure === "stale") web.onLoadStart();
+    web.onMessage({ nativeEvent: { url: new URL(adminUrl).origin, data: reply } });
+    assert(!c.render().badge);
+    assert.equal(c.alerts.length, failure === "stale" ? 0 : 1);
+    c.unmount();
+  }
+});
+
+function finishWarmup(c, expected) {
+  c.render(); // Let the layout effect replace only the camera WebView.
+  const warm = c.render();
+  assert(!warm.badge);
+  warm.web.onLoadEnd();
+  const web = c.render().web;
+  assert.equal(web.source.uri, expected);
+  return web;
+}
+
+test("Admin requires the protected player and survives manual, startup and Wi-Fi refresh", async () => {
+  const c = camera();
+  const before = c.render();
+  assert.equal(before.web.source.uri, normalUrl);
+  assert(!before.badge);
+  c.toggle.current();
+  before.inButton.onPress();
+  for (const refresh of [
+    () => {}, () => c.render().refresh(), () => c.timers.get(1000)(),
+    () => {
+      c.wifiStatus.status = "disconnected";
+      c.render();
+      c.wifiStatus.status = "matched";
+      c.render();
+    },
+  ]) {
+    refresh();
+    const web = finishWarmup(c, adminUrl);
+    assert(c.render().inButton.disabled);
+    web.onLoad({ nativeEvent: { url: adminUrl } });
+    await flush();
+    assert(c.render().badge);
+    assert.equal(c.render().zoomControls.cameraFov, 100);
+  }
+  c.render().badge.onPress();
+  const web = finishWarmup(c, normalUrl);
+  web.onLoad({ nativeEvent: { url: normalUrl } });
+  assert(!c.render().badge && !c.render().inButton.disabled);
+  assert.equal(c.alerts.length, 0);
+  c.unmount();
+  assert.equal(c.toggle.current, null);
+});
+
+test("Admin authorization failures, redirects and missing players never show ADMIN", () => {
+  for (const failure of [401, 403, "redirect", "player"]) {
+    const c = camera();
+    c.toggle.current();
+    const web = finishWarmup(c, adminUrl);
+    if (typeof failure === "number") web.onHttpError({ nativeEvent: { statusCode: failure, url: adminUrl } });
+    else {
+      if (failure === "player") c.page.document.getElementById = () => null;
+      web.onLoad({ nativeEvent: { url: failure === "redirect" ? normalUrl : adminUrl } });
+    }
+    assert(!c.render().cameraMode.admin);
+    finishWarmup(c, normalUrl);
+    web.onMessage({ nativeEvent: { url: adminUrl, data: JSON.stringify({ type: "admin-page", key: web.key, ok: true }) } });
+    assert(!c.render().badge);
+    assert.equal(c.alerts.length, 1);
+    c.unmount();
+  }
+});
+
+test("A pending camera request blocks both mode switches and badge exits", async () => {
+  const c = camera();
+  c.toggle.current();
+  const web = finishWarmup(c, adminUrl);
+  web.onLoad({ nativeEvent: { url: adminUrl } });
+  await flush();
+  const ready = c.render();
+  ready.inButton.onPress();
+  c.toggle.current();
+  ready.badge.onPress();
+  assert(c.render().badge.disabled);
+  assert.equal(c.render().web.key, web.key);
+  assert.equal(c.render().web.source.uri, adminUrl);
+  c.unmount();
+});
 
 async function orientationCamera(flips = [false, false]) {
   const c = camera();
@@ -244,6 +401,10 @@ test("Zoom requires matched Wi-Fi, reads the live page and skips an already conf
     assert.equal(c.calls.length, 0);
   }
   c.wifiStatus.status = "matched";
+  const stale = c.render().web;
+  stale.onLoad({ nativeEvent: { url: stale.source.uri } });
+  assert.equal(c.calls.length, 0);
+  c.render().web.onLoadEnd();
   const { web } = c.render();
   web.onLoad({ nativeEvent: { url: web.source.uri } });
   await flush();
@@ -362,13 +523,23 @@ for (const source of [false, true]) {
       },
     }, globals).default;
     let device = { id: "one" };
-    const render = () => h.render(() => Dashboard({ device }));
+    const cameraToggleRef = { current: null };
+    const render = () => h.render(() => Dashboard({ device, cameraToggleRef }));
     const select = label => button(render(), label).props.onPress();
     const video = () => find(render(), node => node.type === "Video")?.props;
     const controls = () => m.render(() => Media(find(render(), node => node.type === "Media").props));
     const zoom = () => find(controls(), node => node.type === "Zoom").props;
     const controlTab = source ? "Source Control" : "Device Control";
 
+    assert.equal(video().cameraMode.admin, false);
+    cameraToggleRef.current();
+    assert(video().cameraMode.admin);
+    select("Settings");
+    select(controlTab);
+    assert(video().cameraMode.admin);
+    device = { id: "replacement" };
+    assert.equal(video().cameraMode.admin, false);
+    render();
     select(controlTab);
     video().onZoomResult({ type: "camera-fov-read", success: true, video: { FOV: "100" } });
     assert.equal(zoom().cameraFov, 100);
@@ -393,6 +564,8 @@ for (const source of [false, true]) {
     zoom().onFlipChange(0, true);
     const beforeFlip = controls();
     zoom().onSaveOrientation();
+    cameraToggleRef.current();
+    assert.equal(video().cameraMode.admin, false);
     assert.deepEqual(video().zoomRequest.flipEdits, [true, null]);
     if (!source) {
       await button(beforeFlip, "Alignment").props.onPress();
