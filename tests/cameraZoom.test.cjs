@@ -6,7 +6,7 @@ const { load, hooks, find, flush, deferred } = require("./testHarness.cjs");
 
 const native = {
   StyleSheet: { create: styles => styles }, View: "View", Text: "Text",
-  TouchableOpacity: "Button", ActivityIndicator: "Spinner",
+  TouchableOpacity: "Button", ActivityIndicator: "Spinner", Switch: "Switch",
 };
 const icons = { MaterialCommunityIcons: "Icon" };
 const quiet = { log() {}, warn() {} };
@@ -60,6 +60,9 @@ function camera() {
     const controls = Control(zoom.zoomControls);
     return {
       ...zoom, web, controls,
+      axis: index => find(controls, node => node.type === "Switch" &&
+        node.props.accessibilityLabel === (index ? "Vertical Flip" : "Horizontal Flip"))?.props,
+      save: button(controls, "Save")?.props,
       inButton: button(controls, "ZOOM IN").props, outButton: button(controls, "ZOOM OUT").props,
     };
   };
@@ -67,13 +70,167 @@ function camera() {
   render().web.onLoadEnd();
   render();
   return {
-    render, wifiStatus, timers, calls, config,
+    render, wifiStatus, timers, calls, config, post,
     frame: count => { frames = count; sample(); },
     sampling: () => !!sample,
     confirm: fov => post.resolve({ ok: true, json: async () => ({ Media: { Video: { FOV: fov } } }) }),
     unmount: () => { h.unmount(); video.unmount(); },
   };
 }
+
+async function orientationCamera(flips = [false, false]) {
+  const c = camera();
+  c.config.Flips = flips;
+  const { web } = c.render();
+  web.onLoad({ nativeEvent: { url: web.source.uri } });
+  await flush();
+  return c;
+}
+
+test("Unknown or malformed orientation never becomes an editable false default", async () => {
+  for (const invalid of [null, [false], [0, 1], [true, false, true]]) {
+    const c = await orientationCamera(invalid);
+    assert.equal(c.render().axis(0), undefined);
+    assert.equal(c.render().save, undefined);
+    assert.equal(c.calls.length, 1);
+    c.unmount();
+  }
+});
+
+for (const target of [[false, false], [true, false], [false, true], [true, true]]) {
+  test("Both switches save in one POST and uninterrupted playback completes " + target, async () => {
+    const initial = target.map(value => !value);
+    const c = await orientationCamera(initial);
+    const before = c.render();
+    assert(before.save.disabled);
+    for (const index of [0, 1]) {
+      assert.equal(before.axis(index).value, initial[index]);
+      before.axis(index).onValueChange(target[index]);
+    }
+    const draft = c.render();
+    assert(!draft.save.disabled);
+    assert.equal(c.calls.length, 1);
+    Object.assign(c.config, { FOV: 4, TimeOverlay: "Black", ColorMode: "RGB" });
+    draft.save.onPress();
+    draft.save.onPress();
+    draft.outButton.onPress();
+    const busy = c.render();
+    assert(busy.axis(0).disabled && busy.axis(1).disabled && busy.save.disabled);
+    assert(busy.inButton.disabled && busy.outButton.disabled);
+    assert(find(busy.controls, node => node.children.includes("Applying camera orientation...")));
+    await flush();
+    assert.equal(c.calls.length, 3);
+    const post = c.calls[2];
+    assert.equal(post.url, "/config.cgi");
+    assert.equal(post.method, "POST");
+    assert.equal(post.headers["Content-Type"], "text/plain;charset=UTF-8");
+    assert.deepEqual(JSON.parse(post.body), { Media: { Video: { ...c.config, Flips: target } } });
+    c.frame(21);
+    c.frame(22);
+    c.post.resolve({ ok: true, json: async () => JSON.parse(post.body) });
+    await flush();
+    c.frame(23);
+    assert(c.render().zoomControls.orientationBusy);
+    c.frame(24);
+    const done = c.render();
+    assert.equal(done.web.key, before.web.key);
+    assert(!done.inButton.disabled && done.save.disabled);
+    assert.deepEqual(done.zoomControls.orientation, target);
+    assert.equal(done.zoomControls.cameraFov, 4);
+    assert(!c.sampling() && !c.timers.has(15000));
+    c.unmount();
+  });
+}
+
+test("Merge only dirty axes, honor Wi-Fi and restart advancing samples after a stall", async () => {
+  const c = await orientationCamera();
+  c.render().axis(1).onValueChange(true);
+  c.render().axis(1).onValueChange(false);
+  assert(c.render().save.disabled);
+  c.render().axis(0).onValueChange(true);
+  c.config.Flips = [false, true];
+  c.wifiStatus.status = "unknown";
+  assert(c.render().save.disabled);
+  c.render().save.onPress();
+  assert.equal(c.render().zoomRequest, null);
+  c.wifiStatus.status = "matched";
+  c.render().save.onPress();
+  c.render();
+  await flush();
+  const body = JSON.parse(c.calls[2].body);
+  assert.deepEqual(body.Media.Video, { ...c.config, Flips: [true, true] });
+  c.post.resolve({ ok: true, json: async () => body });
+  await flush();
+  for (const n of [21, 21, 22]) {
+    c.frame(n);
+    assert(c.render().zoomControls.zoomBusy);
+  }
+  c.frame(23);
+  assert.equal(c.render().zoomRequest, null);
+  assert(c.render().axis(1).value);
+  c.unmount();
+});
+
+test("Latest GET can make a draft redundant, and zoom holds the same lock", async () => {
+  const c = await orientationCamera();
+  c.render().axis(1).onValueChange(true);
+  const draft = c.render();
+  draft.outButton.onPress();
+  draft.save.onPress();
+  assert.equal(c.render().zoomRequest.fov, 100);
+  await flush();
+  assert(!c.render().save.disabled);
+  c.config.Flips = [true, true];
+  c.render().save.onPress();
+  c.render();
+  await flush();
+  assert.equal(c.render().zoomRequest, null);
+  assert(c.render().save.disabled && c.render().axis(0).value);
+  assert.equal(c.calls.length, 3);
+  assert(c.calls.every(call => !call.method));
+  c.unmount();
+});
+
+test("Invalid fresh GET, failed POST and mismatched response never confirm a draft", async () => {
+  for (const failure of ["GET", "POST", "mismatch"]) {
+    const c = await orientationCamera();
+    c.render().axis(0).onValueChange(true);
+    if (failure === "GET") c.config.Flips = [0, false];
+    c.render().save.onPress();
+    c.render();
+    c.post.resolve({ ok: failure !== "POST", status: 500, json: async () => ({ Media: { Video: c.config } }) });
+    await flush();
+    assert.equal(c.calls.length, failure === "GET" ? 2 : 3);
+    const done = c.render();
+    assert(done.zoomControls.orientationError);
+    assert(!done.save.disabled && !c.sampling());
+    c.unmount();
+  }
+});
+
+test("Confirmation survives a video timeout, and cancellation rejects a late reply", async () => {
+  for (const confirmed of [true, false]) {
+    const c = await orientationCamera();
+    c.render().axis(0).onValueChange(true);
+    c.render().save.onPress();
+    const busy = c.render();
+    await flush();
+    if (confirmed) {
+      c.post.resolve({ ok: true, json: async () => JSON.parse(c.calls[2].body) });
+      await flush();
+      c.timers.get(15000)();
+      assert.match(c.render().zoomControls.orientationError, /Orientation saved.*unverified/);
+      assert(c.render().axis(0).value && c.render().save.disabled);
+    } else {
+      busy.cancelZoom();
+      assert.match(c.render().zoomControls.orientationError, /closed/);
+      busy.handleZoomResult({ type: "zoom-confirmed", id: busy.zoomRequest.id, flips: [true, false] });
+      assert.equal(c.render().axis(0), undefined);
+    }
+    assert(c.calls[2].signal.aborted && !c.sampling() && !c.timers.has(15000));
+    c.unmount();
+  }
+});
 
 test("Zoom requires matched Wi-Fi, reads the live page and skips an already configured FOV", async () => {
   const c = camera();
@@ -232,6 +389,20 @@ for (const source of [false, true]) {
     select(controlTab);
     assert.equal(video().zoomRequest, null);
     assert.match(zoom().zoomError, /Camera view closed/);
+    video().onZoomResult({ type: "camera-fov-read", success: true, video: { FOV: "4", Flips: [false, true] } });
+    zoom().onFlipChange(0, true);
+    const beforeFlip = controls();
+    zoom().onSaveOrientation();
+    assert.deepEqual(video().zoomRequest.flipEdits, [true, null]);
+    if (!source) {
+      await button(beforeFlip, "Alignment").props.onPress();
+      await button(beforeFlip, "Zero Calibration").props.onPress();
+      assert.deepEqual(writes, []);
+    }
+    select(source ? "Diagnostics" : "Settings");
+    assert.equal(timers.size, 0);
+    select(controlTab);
+    assert.match(zoom().orientationError, /Camera view closed/);
     zoom().onZoomChange(100);
     if (source) {
       select("Diagnostics");

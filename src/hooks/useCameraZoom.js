@@ -2,12 +2,23 @@ import { useEffect, useRef, useState } from "react";
 
 const ZOOM_TIMEOUT_MS = 15000;
 const ZOOM_TIMEOUT_MESSAGE = "Timed out waiting for camera configuration and video recovery.";
+const NO_EDITS = [null, null];
+
+function validFlips(value) {
+  return Array.isArray(value) && value.length === 2 &&
+    value.every(axis => typeof axis === "boolean");
+}
 
 // Keep the request alive when the controls unmount but the camera stays open.
 export default function useCameraZoom(wifiStatus, deviceLabel, session) {
   // Current camera FoV confirmed by the Raspberry Pi.
   // null means the actual camera state is not known yet.
   const [cameraFov, setCameraFov] = useState(null);
+  const [flips, setFlips] = useState(null);
+  const [flipEdits, setFlipEdits] = useState(NO_EDITS);
+  const [orientationError, setOrientationError] = useState(null);
+  const orientationDirty = flips != null &&
+    flipEdits.some((edit, index) => edit != null && edit !== flips[index]);
 
   const [zoomRequest, setZoomRequest] = useState(null);
   const [zoomError, setZoomError] = useState(null);
@@ -16,7 +27,8 @@ export default function useCameraZoom(wifiStatus, deviceLabel, session) {
   const zoomBusy = zoomRequest !== null;
   const zoomAvailable = wifiStatus.status === "matched";
 
-  const finishZoom = (id, result) => {
+  // Both controls use the existing WebView request slot, timer and ID sequence.
+  const finishRequest = (id, result) => {
     const active = activeZoom.current;
     if (!active || active.id !== id) return;
     const elapsed = Date.now() - active.startedAt;
@@ -26,6 +38,15 @@ export default function useCameraZoom(wifiStatus, deviceLabel, session) {
     clearTimeout(active.timer);
     activeZoom.current = null;
     setZoomRequest(null);
+    if (active.flipEdits) {
+      if (error) {
+        const reason = error === ZOOM_TIMEOUT_MESSAGE ? "Video recovery timed out." : error;
+        setOrientationError(active.confirmed
+          ? "Orientation saved. Video recovery unverified. " + reason
+          : "Orientation not confirmed. " + error);
+      }
+      return;
+    }
     if (error) {
       setCameraFov(null);
       setZoomError(error);
@@ -37,19 +58,20 @@ export default function useCameraZoom(wifiStatus, deviceLabel, session) {
     }
   };
 
-  const handleZoomChange = (fov) => {
+  const startRequest = (change) => {
     // Lock immediately, including two taps before React renders disabled buttons.
     if (activeZoom.current || !zoomAvailable) return;
     const startedAt = Date.now();
-    const request = { id: ++nextZoomId.current, fov, deadline: startedAt + ZOOM_TIMEOUT_MS };
+    const request = { id: ++nextZoomId.current, ...change, deadline: startedAt + ZOOM_TIMEOUT_MS };
     const timer = setTimeout(
-      () => finishZoom(request.id, { error: ZOOM_TIMEOUT_MESSAGE }),
+      () => finishRequest(request.id, { error: ZOOM_TIMEOUT_MESSAGE }),
       ZOOM_TIMEOUT_MS,
     );
     activeZoom.current = { ...request, startedAt, timer };
-    setZoomError(null);
+    if (change.flipEdits) setOrientationError(null);
+    else setZoomError(null);
     setZoomRequest(request);
-    console.log(`[${deviceLabel} zoom] Requested FOV ${fov}`);
+    if (!change.flipEdits) console.log(`[${deviceLabel} zoom] Requested FOV ${change.fov}`);
   };
 
   useEffect(() => {
@@ -59,6 +81,9 @@ export default function useCameraZoom(wifiStatus, deviceLabel, session) {
       setZoomRequest(null);
       setCameraFov(null);
       setZoomError(null);
+      setFlips(null);
+      setFlipEdits(NO_EDITS);
+      setOrientationError(null);
     }
     return () => {
       clearTimeout(activeZoom.current?.timer);
@@ -66,26 +91,53 @@ export default function useCameraZoom(wifiStatus, deviceLabel, session) {
     };
   }, [session]);
 
+  // Keep only unsaved differences when another read or zoom updates the baseline.
+  const syncFlips = (actual, saved = false) => {
+    const valid = validFlips(actual);
+    setFlips(valid ? actual : null);
+    setFlipEdits(previous => saved || !valid ? NO_EDITS :
+      previous.map((value, index) => value === actual[index] ? null : value));
+  };
+
   const handleZoomResult = (result) => {
     if (result.type === "camera-fov-read") {
       if (!activeZoom.current) {
         setCameraFov(result.success && result.video?.FOV != null ? Number(result.video.FOV) : null);
+        const actual = result.success && result.video?.Flips;
+        syncFlips(actual);
       }
       return;
     }
     const active = activeZoom.current;
     if (!active || result.id !== active.id) return;
+    if (active.flipEdits && Date.now() >= active.deadline) {
+      finishRequest(active.id, { error: ZOOM_TIMEOUT_MESSAGE });
+      return;
+    }
+    if (result.type === "zoom-confirmed" || (result.type === "zoom-result" && result.alreadyConfigured)) {
+      if (validFlips(result.flips)) {
+        syncFlips(result.flips, !!active.flipEdits);
+        if (active.flipEdits) {
+          active.confirmed = true;
+          if (result.fov != null) setCameraFov(Number(result.fov));
+        }
+      }
+    }
     if (result.type === "zoom-confirmed") {
+      if (active.flipEdits) return;
       console.log(`[${deviceLabel} zoom] Configuration confirmed for FOV ${active.fov}`);
     } else if (result.type === "zoom-result" && (result.error || result.recovered || result.alreadyConfigured)) {
-      finishZoom(active.id, result);
+      finishRequest(active.id, result);
     }
   };
 
   const cancelZoom = () => {
     if (activeZoom.current) {
-      finishZoom(activeZoom.current.id, { error: "Camera view closed during zoom." });
+      const action = activeZoom.current.flipEdits ? "orientation change" : "zoom";
+      finishRequest(activeZoom.current.id, { error: `Camera view closed during ${action}.` });
     }
+    setFlips(null);
+    setFlipEdits(NO_EDITS);
   };
 
   return {
@@ -98,7 +150,22 @@ export default function useCameraZoom(wifiStatus, deviceLabel, session) {
       zoomBusy,
       zoomError,
       zoomAvailable,
-      onZoomChange: handleZoomChange,
+      onZoomChange: fov => startRequest({ fov }),
+      orientationBusy: !!zoomRequest?.flipEdits,
+      orientationError,
+      orientationDirty,
+      orientation: flips?.map((value, index) => flipEdits[index] ?? value),
+      onFlipChange: (index, value) => {
+        if (!flips || !zoomAvailable || activeZoom.current) return;
+        setFlipEdits(previous => {
+          const next = [...previous];
+          next[index] = value === flips[index] ? null : value;
+          return next;
+        });
+      },
+      onSaveOrientation: () => {
+        if (orientationDirty) startRequest({ flipEdits });
+      },
     },
   };
 }

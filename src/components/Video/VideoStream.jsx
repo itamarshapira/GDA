@@ -83,13 +83,14 @@ const VideoStream = ({
   // Run inside the authenticated camera page so both requests share its session.
   useEffect(() => {
     if (!zoomRequest) return;
-    const { id, fov, deadline } = zoomRequest;
+    const { id, fov, deadline, flipEdits } = zoomRequest;
     const webView = webViewRef.current;
     readGeneration.current++;
     webView?.injectJavaScript(`
       (async () => {
         const id = ${id};
         const fov = ${fov};
+        const edits = ${JSON.stringify(flipEdits ?? null)};
         const controller = new AbortController();
         const { signal } = controller;
         let interval;
@@ -113,9 +114,23 @@ const VideoStream = ({
           if (!response.ok) throw new Error("Configuration GET failed: " + response.status);
           const video = (await response.json()).Media.Video;
           if (signal.aborted) return;
-          if (Date.now() >= ${deadline}) throw new Error("Zoom timed out");
-          if (Number(video.FOV) === fov) {
-            finish({ alreadyConfigured: true });
+          if (Date.now() >= ${deadline}) throw new Error(edits ? "Orientation timed out" : "Zoom timed out");
+          let requested;
+          if (edits) {
+            // Null means untouched. Merge against the fresh GET, including an
+            // externally changed axis and the exact type of the current FOV.
+            if (!Array.isArray(video.Flips) || video.Flips.length !== 2 ||
+                !video.Flips.every(value => typeof value === "boolean") || video.FOV == null) {
+              throw new Error("Invalid camera orientation configuration");
+            }
+            requested = video.Flips.map((value, index) => edits[index] ?? value);
+          }
+          const matches = candidate => edits
+            ? Array.isArray(candidate?.Flips) && candidate.Flips.length === 2 &&
+              requested.every((value, index) => candidate.Flips[index] === value)
+            : Number(candidate.FOV) === fov;
+          if (matches(video)) {
+            finish({ alreadyConfigured: true, flips: video.Flips, fov: video.FOV });
             return;
           }
 
@@ -139,7 +154,7 @@ const VideoStream = ({
               const current = frames();
               if (current < previous) throw new Error("Video frame counter reset");
               if (current === previous) paused = true;
-              advancing = paused && current > previous ? advancing + 1 : 0;
+              advancing = (edits ? confirmed : paused) && current > previous ? advancing + 1 : 0;
               previous = current;
               checkRecovery();
             } catch (error) {
@@ -151,14 +166,21 @@ const VideoStream = ({
             method: "POST",
             signal,
             headers: { "Content-Type": "text/plain;charset=UTF-8" },
-            body: JSON.stringify({ Media: { Video: { ...video, FOV: String(fov) } } })
+            body: JSON.stringify({ Media: { Video: edits
+              ? { ...video, Flips: requested }
+              : { ...video, FOV: String(fov) } } })
           });
           if (!result.ok) throw new Error("Configuration POST failed: " + result.status);
           const updated = await result.json();
           if (signal.aborted) return;
-          if (Number(updated.Media.Video.FOV) !== fov) throw new Error("Returned FOV does not match request");
+          if (!matches(updated.Media.Video)) {
+            throw new Error(edits ? "Returned Flips do not match request" : "Returned FOV does not match request");
+          }
           confirmed = true;
-          send("zoom-confirmed");
+          send("zoom-confirmed", { flips: updated.Media.Video.Flips, fov: updated.Media.Video.FOV });
+          // Flips may stream continuously. Count only advances AFTER confirmation.
+          // Zoom still requires the observed pause and retains its sample history.
+          if (edits) previous = frames();
           checkRecovery();
         } catch (error) {
           finish({ error: error.message });
@@ -235,6 +257,7 @@ const VideoStream = ({
   };
 
   const refreshVideo = () => {
+    readGeneration.current++;
     // This function can be called to refresh the video stream, re-triggering the auth warm-up process.
     console.log("[VideoStream] Refreshing video with auth warm-up");
     setCurrentUrl(AUTH_WARMUP_URL);
@@ -274,6 +297,7 @@ const VideoStream = ({
       console.log("[VideoStream] Auto refresh once after mount");
 
       // Start again from the auth warm-up URL.
+      readGeneration.current++;
       setCurrentUrl(AUTH_WARMUP_URL);
 
       // Force WebView to fully remount.
@@ -282,6 +306,7 @@ const VideoStream = ({
 
     return () => {
       clearTimeout(autoRefreshTimer);
+      readGeneration.current++;
       console.log("🧹 [VideoStream] unmounted");
     };
   }, []);

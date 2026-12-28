@@ -1,5 +1,5 @@
 import React from "react";
-import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { ActivityIndicator, StyleSheet, Switch, Text, TouchableOpacity, View } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 
 export default function CameraZoomControl({
@@ -8,58 +8,125 @@ export default function CameraZoomControl({
   zoomError,
   zoomAvailable,
   onZoomChange,
+  orientation,
+  orientationBusy,
+  orientationDirty,
+  orientationError,
+  onFlipChange,
+  onSaveOrientation,
 }) {
+  const disabled = zoomBusy || !zoomAvailable;
+  const saveDisabled = disabled || !orientationDirty;
   return (
-    <View style={styles.zoomSection}>
-      <Text style={styles.zoomTitle}>Camera Zoom</Text>
+    <>
+      <View style={styles.zoomSection}>
+        <Text style={styles.zoomTitle}>Camera Zoom</Text>
 
-      <View style={styles.zoomRow}>
-        <TouchableOpacity
-          style={[
-            styles.zoomButton,
-            cameraFov === 4 && styles.zoomButtonActive,
-            (zoomBusy || !zoomAvailable) && styles.zoomButtonDisabled,
-          ]}
-          disabled={zoomBusy || !zoomAvailable}
-          onPress={() => onZoomChange(4)}
-        >
-          <MaterialCommunityIcons
-            name="magnify-plus-outline"
-            size={26}
-            color="#ffffff"
-          />
-          <Text style={styles.zoomButtonText}>ZOOM IN</Text>
-        </TouchableOpacity>
+        <View style={styles.zoomRow}>
+          <TouchableOpacity
+            style={[
+              styles.zoomButton,
+              cameraFov === 4 && styles.zoomButtonActive,
+              disabled && styles.zoomButtonDisabled,
+            ]}
+            disabled={disabled}
+            onPress={() => onZoomChange(4)}
+          >
+            <MaterialCommunityIcons
+              name="magnify-plus-outline"
+              size={26}
+              color="#ffffff"
+            />
+            <Text style={styles.zoomButtonText}>ZOOM IN</Text>
+          </TouchableOpacity>
 
-        <TouchableOpacity
-          style={[
-            styles.zoomButton,
-            cameraFov === 100 && styles.zoomButtonActive,
-            (zoomBusy || !zoomAvailable) && styles.zoomButtonDisabled,
-          ]}
-          disabled={zoomBusy || !zoomAvailable}
-          onPress={() => onZoomChange(100)}
-        >
-          <MaterialCommunityIcons
-            name="magnify-minus-outline"
-            size={26}
-            color="#ffffff"
-          />
-          <Text style={styles.zoomButtonText}>ZOOM OUT</Text>
-        </TouchableOpacity>
-      </View>
-      {zoomBusy && (
-        <View style={styles.zoomProgress}>
-          <ActivityIndicator size="small" color="#8ecbff" />
-          <Text style={styles.zoomButtonText}>Applying camera zoom...</Text>
+          <TouchableOpacity
+            style={[
+              styles.zoomButton,
+              cameraFov === 100 && styles.zoomButtonActive,
+              disabled && styles.zoomButtonDisabled,
+            ]}
+            disabled={disabled}
+            onPress={() => onZoomChange(100)}
+          >
+            <MaterialCommunityIcons
+              name="magnify-minus-outline"
+              size={26}
+              color="#ffffff"
+            />
+            <Text style={styles.zoomButtonText}>ZOOM OUT</Text>
+          </TouchableOpacity>
         </View>
-      )}
-      {zoomError && <Text style={styles.error}>Camera zoom failed: {zoomError}</Text>}
-    </View>
+        {zoomBusy && !orientationBusy && (
+          <View style={styles.zoomProgress}>
+            <ActivityIndicator size="small" color="#8ecbff" />
+            <Text style={styles.zoomButtonText}>Applying camera zoom...</Text>
+          </View>
+        )}
+        {zoomError && <Text style={styles.error}>Camera zoom failed: {zoomError}</Text>}
+      </View>
+
+      <View style={styles.zoomSection}>
+        <Text style={styles.zoomTitle}>Camera Orientation</Text>
+        {orientation ? (
+          <>
+            {["Horizontal Flip", "Vertical Flip"].map((label, index) => (
+              <View key={label} style={styles.flipRow}>
+                <MaterialCommunityIcons
+                  name={index === 0 ? "flip-horizontal" : "flip-vertical"}
+                  size={19}
+                  color="#8ecbff"
+                />
+                <Text style={[styles.zoomButtonText, styles.flipLabel]}>{label}</Text>
+                <Switch
+                  accessibilityLabel={label}
+                  value={orientation[index]}
+                  disabled={disabled}
+                  trackColor={{ false: "#455569", true: "#2f80ed" }}
+                  onValueChange={value => onFlipChange(index, value)}
+                />
+              </View>
+            ))}
+            <View style={styles.flipRow}>
+              <View style={styles.progress}>
+                {orientationBusy && (
+                  <>
+                    <ActivityIndicator size="small" color="#8ecbff" />
+                    <Text style={[styles.zoomButtonText, styles.flipLabel]}>Applying camera orientation...</Text>
+                  </>
+                )}
+              </View>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Save camera orientation"
+                style={[styles.save, saveDisabled && styles.zoomButtonDisabled]}
+                disabled={saveDisabled}
+                onPress={onSaveOrientation}
+              >
+                <Text style={styles.zoomButtonText}>Save</Text>
+              </TouchableOpacity>
+            </View>
+          </>
+        ) : (
+          <Text style={styles.unavailable}>Orientation unavailable</Text>
+        )}
+        {orientationError && <Text style={styles.error}>{orientationError}</Text>}
+      </View>
+    </>
   );
 }
 
 const styles = StyleSheet.create({
+  flipRow: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 36 },
+  flipLabel: { flex: 1 },
+  progress: { flex: 1, flexDirection: "row", alignItems: "center", gap: 6 },
+  save: {
+    backgroundColor: "#2f80ed",
+    borderRadius: 18,
+    paddingHorizontal: 18,
+    paddingVertical: 8,
+  },
+  unavailable: { textAlign: "center", fontSize: 13, color: "#aab9ca" },
   error: {
     color: "#ff6b6b",
     marginBottom: 10,

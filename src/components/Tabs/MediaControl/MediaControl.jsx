@@ -279,6 +279,9 @@ const MediaControl = ({ device, zoomControls, isZoomPending }) => {
       <CameraZoomControl
         {...zoomControls}
         zoomAvailable={zoomControls.zoomAvailable && !controlBusy}
+        onSaveOrientation={() => {
+          if (!controlBlocked()) zoomControls.onSaveOrientation();
+        }}
         onZoomChange={(fov) => {
           if (controlBlocked()) return;
           setError(null);
