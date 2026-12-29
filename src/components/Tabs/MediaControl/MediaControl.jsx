@@ -47,7 +47,7 @@ const MediaControl = ({ device, zoomControls, isZoomPending }) => {
   // -------------------------------------------
   // READ CURRENT MEDIA CONTROL STATE
   // -------------------------------------------
-  const refreshState = async () => {
+  const refreshState = async (enteringAlignment = false) => {
     if (!device) {
       setError("No BLE device connected");
       return;
@@ -58,6 +58,11 @@ const MediaControl = ({ device, zoomControls, isZoomPending }) => {
     if (value !== null) {
       setState(value);
       setError(null);
+    } else if (enteringAlignment) {
+      // A prior Normal read is no longer reliable after a successful entry write.
+      // On a failed exit read, retain the last confirmed Alignment state instead.
+      setState(null);
+      setError("Failed to read control state");
     }
   };
 
@@ -128,7 +133,7 @@ const MediaControl = ({ device, zoomControls, isZoomPending }) => {
     }
 
     // Re-read actual state from device after writing.
-    await refreshState();
+    await refreshState(nextValue === 1);
     controlActionInProgressRef.current = false;
     setBusy(false);
   };
@@ -278,7 +283,9 @@ const MediaControl = ({ device, zoomControls, isZoomPending }) => {
       </View>
       <CameraZoomControl
         {...zoomControls}
-        zoomAvailable={zoomControls.zoomAvailable && !controlBusy}
+        alignmentActive={alignmentActive}
+        controlPendingRef={controlActionInProgressRef}
+        zoomAvailable={zoomControls.zoomAvailable && state !== null && !controlBusy}
         onSaveOrientation={() => {
           if (!controlBlocked()) zoomControls.onSaveOrientation();
         }}

@@ -36,6 +36,8 @@ const SourceMediaControl = ({ device, zoomControls }) => {
 
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
+  // Block camera actions immediately, before React renders the pending BLE write.
+  const controlPendingRef = useRef(false);
 
   // Accelerometer data.
   const [axis, setAxis] = useState(null);
@@ -47,7 +49,7 @@ const SourceMediaControl = ({ device, zoomControls }) => {
   // --------------------------------------------------
   // READ CURRENT SOURCE CONTROL STATE
   // --------------------------------------------------
-  const refreshState = async () => {
+  const refreshState = async (enteringAlignment = false) => {
     if (!device) {
       setError("No BLE device connected");
       return;
@@ -58,6 +60,8 @@ const SourceMediaControl = ({ device, zoomControls }) => {
     const value = await readMediaControlState(device);
 
     if (value === null) {
+      // Never re-enable the camera from a Normal read made before entry.
+      if (enteringAlignment) setState(null);
       setError("Failed to read Source control state");
       return;
     }
@@ -131,6 +135,7 @@ const SourceMediaControl = ({ device, zoomControls }) => {
       return;
     }
 
+    controlPendingRef.current = true;
     setBusy(true);
     setError(null);
 
@@ -156,6 +161,7 @@ const SourceMediaControl = ({ device, zoomControls }) => {
 
       console.log("SourceMediaControl.jsx: Failed to write control state");
 
+      controlPendingRef.current = false;
       setBusy(false);
       return;
     }
@@ -164,8 +170,9 @@ const SourceMediaControl = ({ device, zoomControls }) => {
      * Read the characteristic again instead of assuming that
      * the firmware accepted and applied the requested value.
      */
-    await refreshState();
+    await refreshState(nextValue === 1);
 
+    controlPendingRef.current = false;
     setBusy(false);
   };
 
@@ -277,7 +284,12 @@ const SourceMediaControl = ({ device, zoomControls }) => {
       </View>
 
       {/* Camera Zoom Control */}
-      <CameraZoomControl {...zoomControls} />
+      <CameraZoomControl
+        {...zoomControls}
+        alignmentActive={alignmentActive}
+        controlPendingRef={controlPendingRef}
+        zoomAvailable={zoomControls.zoomAvailable && state !== null && !busy}
+      />
 
       {/* Source Function Control */}
       <SourceFunctionControl device={device} />

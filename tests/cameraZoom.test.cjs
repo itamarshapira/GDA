@@ -13,7 +13,7 @@ const quiet = { log() {}, warn() {} };
 const button = (tree, label) => find(tree, node =>
   node.type === "Button" && find(node, child => child.children.includes(label)));
 
-function camera(dev = false) {
+function camera(dev = false, mediaProps) {
   const logs = [];
   const h = hooks(), video = hooks(), timers = new Map();
   const toggle = { current: null }, alerts = [];
@@ -64,7 +64,7 @@ function camera(dev = false) {
     web = find(tree, node => node.type === "WebView").props;
     page.location.href = web.source.uri;
     web.ref.current = { injectJavaScript: code => vm.runInNewContext(code, page) };
-    const controls = Control(zoom.zoomControls);
+    const controls = Control(mediaProps ? mediaProps(zoom) : zoom.zoomControls);
     return {
       ...zoom, web, controls, badge: button(tree, "ADMIN")?.props,
       card: tree.children[0].props.style,
@@ -242,6 +242,104 @@ async function orientationCamera(flips = [false, false]) {
   web.onLoad({ nativeEvent: { url: web.source.uri } });
   await flush();
   return c;
+}
+
+for (const prefix of ["", "Source"]) {
+  test((prefix || "Detector") + " blocks camera handlers through Alignment and verified Admin Mode", async () => {
+    const m = hooks(), device = {}, writes = [];
+    const Media = load(`src/components/${prefix}Tabs/${prefix}MediaControl/${prefix}MediaControl.jsx`, {
+      react: m.react, "react-native": native, "@expo/vector-icons": icons,
+      "../../Video/CameraZoomControl": "Zoom", "./SourceFunctionControl": "Functions",
+      "../../../services/mediaControlService": {
+        readMediaControlState: () => read.promise,
+        writeMediaControlState: async (_, value) => { writes.push(value); return true; },
+        readAxisRaw: async () => null,
+      },
+    }, { console: quiet });
+    let read = deferred(), media;
+    const c = camera(false, ({ zoomControls, isZoomPending }) => {
+      media = m.render(() => Media.default({ device, zoomControls, isZoomPending }));
+      return find(media, node => node.type === "Zoom").props;
+    });
+    c.config.Flips = [false, true];
+    c.render().web.onLoad({ nativeEvent: { url: normalUrl } });
+    await flush();
+    const notice = view => find(view.controls, node =>
+      node.children.includes("Camera controls are unavailable during alignment."));
+    const attempt = view => {
+      // Invoke callbacks directly even when the native disabled prop would stop them.
+      view.inButton.onPress();
+      view.outButton.onPress();
+      view.axis(0).onValueChange(true);
+      view.axis(1).onValueChange(false);
+      view.save.onPress();
+      assert.equal(c.render().zoomRequest, null);
+      assert(!c.timers.has(15000));
+      assert(!find(c.render().controls, node => node.type === "Spinner"));
+    };
+    const assertBlocked = () => {
+      const view = c.render();
+      assert(notice(view));
+      for (const control of [view.inButton, view.outButton, view.axis(0), view.axis(1), view.save]) {
+        assert.equal(control.disabled, true);
+      }
+      attempt(view);
+      assert.deepEqual(c.render().zoomControls.orientation, [false, true]);
+    };
+    const transition = async (label, result) => {
+      read = deferred();
+      const before = c.render();
+      const command = button(media, label).props.onPress();
+      attempt(before);
+      await flush();
+      attempt(c.render());
+      read.resolve(result);
+      await command;
+    };
+    const exit = prefix ? "Back to Normal" : "Stop Alignment";
+    attempt(c.render()); // Initial media state still pending.
+    read.resolve(1);
+    await flush();
+    assertBlocked();
+    c.toggle.current();
+    const admin = finishWarmup(c, adminUrl);
+    admin.onLoad({ nativeEvent: { url: adminUrl } });
+    await flush();
+    assert(c.render().badge);
+    assertBlocked();
+    await transition(exit, 1); // Write succeeded but device still reports Alignment.
+    assertBlocked();
+    await transition(exit, null);
+    assertBlocked();
+    c.wifiStatus.status = "unknown";
+    await transition(exit, 0);
+    assert(!notice(c.render()));
+    assert(c.render().inButton.disabled && c.render().axis(0).disabled);
+    c.wifiStatus.status = "matched";
+    const normal = c.render();
+    assert(!normal.inButton.disabled && !normal.outButton.disabled);
+    assert(!normal.axis(0).disabled && !normal.axis(1).disabled && normal.save.disabled);
+    normal.axis(0).onValueChange(true);
+    assert(!c.render().save.disabled);
+    await transition("Alignment", null);
+    assert(c.render().inButton.disabled && c.render().save.disabled);
+    attempt(c.render());
+    await transition("Alignment", 1);
+    assert(c.render().save.disabled);
+    attempt(c.render());
+    await transition(exit, 0);
+    assert(!c.render().save.disabled);
+    assert.equal(c.render().zoomRequest, null);
+    assert.deepEqual(writes, [0, 0, 0, 1, 1, 0]);
+    assert.equal(c.calls.length, 2);
+    assert(c.calls.every(call => !call.method));
+    c.render().save.onPress();
+    c.render();
+    await flush();
+    assert.equal(c.calls.filter(call => call.method === "POST").length, 1);
+    m.unmount();
+    c.unmount();
+  });
 }
 
 test("Unknown or malformed orientation never becomes an editable false default", async () => {

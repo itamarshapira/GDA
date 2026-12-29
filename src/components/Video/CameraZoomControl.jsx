@@ -3,6 +3,8 @@ import { ActivityIndicator, StyleSheet, Switch, Text, TouchableOpacity, View } f
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 
 export default function CameraZoomControl({
+  alignmentActive,
+  controlPendingRef,
   cameraFov,
   zoomBusy,
   zoomError,
@@ -15,10 +17,18 @@ export default function CameraZoomControl({
   onFlipChange,
   onSaveOrientation,
 }) {
-  const disabled = zoomBusy || !zoomAvailable;
+  const disabled = alignmentActive || zoomBusy || !zoomAvailable;
   const saveDisabled = disabled || !orientationDirty;
+  // Reject the action before the dashboard can allocate a request ID or timer.
+  // The ref also covers a mode press in this same render.
+  const canChangeCamera = () => !disabled && !controlPendingRef?.current;
   return (
     <>
+      {alignmentActive && (
+        <Text style={styles.alignmentNotice}>
+          Camera controls are unavailable during alignment.
+        </Text>
+      )}
       <View style={styles.zoomSection}>
         <Text style={styles.zoomTitle}>Camera Zoom</Text>
 
@@ -30,7 +40,7 @@ export default function CameraZoomControl({
               disabled && styles.zoomButtonDisabled,
             ]}
             disabled={disabled}
-            onPress={() => onZoomChange(4)}
+            onPress={() => { if (canChangeCamera()) onZoomChange(4); }}
           >
             <MaterialCommunityIcons
               name="magnify-plus-outline"
@@ -47,7 +57,7 @@ export default function CameraZoomControl({
               disabled && styles.zoomButtonDisabled,
             ]}
             disabled={disabled}
-            onPress={() => onZoomChange(100)}
+            onPress={() => { if (canChangeCamera()) onZoomChange(100); }}
           >
             <MaterialCommunityIcons
               name="magnify-minus-outline"
@@ -71,7 +81,7 @@ export default function CameraZoomControl({
         {orientation ? (
           <>
             {["Horizontal Flip", "Vertical Flip"].map((label, index) => (
-              <View key={label} style={styles.flipRow}>
+              <View key={label} style={[styles.flipRow, alignmentActive && styles.zoomButtonDisabled]}>
                 <MaterialCommunityIcons
                   name={index === 0 ? "flip-horizontal" : "flip-vertical"}
                   size={19}
@@ -83,7 +93,7 @@ export default function CameraZoomControl({
                   value={orientation[index]}
                   disabled={disabled}
                   trackColor={{ false: "#455569", true: "#2f80ed" }}
-                  onValueChange={value => onFlipChange(index, value)}
+                  onValueChange={value => { if (canChangeCamera()) onFlipChange(index, value); }}
                 />
               </View>
             ))}
@@ -101,7 +111,7 @@ export default function CameraZoomControl({
                 accessibilityLabel="Save camera orientation"
                 style={[styles.save, saveDisabled && styles.zoomButtonDisabled]}
                 disabled={saveDisabled}
-                onPress={onSaveOrientation}
+                onPress={() => { if (orientationDirty && canChangeCamera()) onSaveOrientation(); }}
               >
                 <Text style={styles.zoomButtonText}>Save</Text>
               </TouchableOpacity>
@@ -117,6 +127,12 @@ export default function CameraZoomControl({
 }
 
 const styles = StyleSheet.create({
+  alignmentNotice: {
+    color: "#aab9ca",
+    fontSize: 13,
+    textAlign: "center",
+    marginBottom: 10,
+  },
   flipRow: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 36 },
   flipLabel: { flex: 1 },
   progress: { flex: 1, flexDirection: "row", alignItems: "center", gap: 6 },
