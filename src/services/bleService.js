@@ -17,20 +17,20 @@ export const manager = new BleManager();
 export async function connectToSelectedDevice(device) {
   try {
     if (!device) {
-      console.log("❌ [connectToSelectedDevice] No device provided");
+      if (__DEV__) console.log("❌ [connectToSelectedDevice] No device provided");
       return null;
     }
 
-    console.log(
+    if (__DEV__) console.log(
       `🔗 Connecting to selected device: ${device.name || device.id}...`,
     );
 
     // Keep behavior close to your working code
     const connectedDevice = await device.connect();
-    console.log(`✅ Connected to: ${connectedDevice.name}`);
+    if (__DEV__) console.log(`✅ Connected to: ${connectedDevice.name}`);
 
     await connectedDevice.discoverAllServicesAndCharacteristics();
-    console.log("🔎 Services & characteristics discovered");
+    if (__DEV__) console.log("🔎 Services & characteristics discovered");
 
     // ✅ Enable Service Changed indication (0x2A05) — keep exactly like you had
     const GENERIC_ATTRIBUTE_SERVICE = "00001801-0000-1000-8000-00805f9b34fb";
@@ -41,23 +41,23 @@ export async function connectToSelectedDevice(device) {
       SERVICE_CHANGED_CHAR,
       (error, characteristic) => {
         if (error) {
-          console.log("[ServiceChanged] ❌ Error:", error.message);
+          if (__DEV__) console.log("[ServiceChanged] ❌ Error:", error.message);
           return;
         }
-        console.log("[ServiceChanged] ✅ Service Changed indication received!");
+        if (__DEV__) console.log("[ServiceChanged] ✅ Service Changed indication received!");
       },
     );
 
-    console.log(
-      "[ServiceChanged] ✅ Subscribed to Service Changed indications",
-    );
-
-    // Optional (you already do it)
-    await logServicesAndCharacteristics(connectedDevice);
+    if (__DEV__) {
+      console.log(
+        "[ServiceChanged] ✅ Subscribed to Service Changed indications",
+      );
+      await logServicesAndCharacteristics(connectedDevice);
+    }
 
     return connectedDevice;
   } catch (err) {
-    console.log(
+    if (__DEV__) console.log(
       "❌ [connectToSelectedDevice] Connection error:",
       err?.message || err,
     );
@@ -70,14 +70,14 @@ export async function connectToSelectedDevice(device) {
  */
 export function scanForFGDevices(timeoutMs = 8000) {
   // default 8 sec timeout
-  console.log("🔍 [BLE] Scanning for FG devices...");
+  if (__DEV__) console.log("🔍 [BLE] Scanning for FG devices...");
 
   return new Promise((resolve, reject) => {
     const found = new Map(); // prevents duplicates
 
     manager.startDeviceScan(null, null, (error, device) => {
       if (error) {
-        console.log("❌ Scan error:", error.message);
+        if (__DEV__) console.log("❌ Scan error:", error.message);
         manager.stopDeviceScan();
         reject(error);
         return;
@@ -94,7 +94,7 @@ export function scanForFGDevices(timeoutMs = 8000) {
 
       const devices = Array.from(found.values());
 
-      console.log(`✅ Scan finished. Found ${devices.length} FG devices`);
+      if (__DEV__) console.log(`✅ Scan finished. Found ${devices.length} FG devices`);
 
       resolve(devices);
     }, timeoutMs);
@@ -107,16 +107,16 @@ export function scanForFGDevices(timeoutMs = 8000) {
 export async function disconnectDevice(device) {
   try {
     if (device) {
-      console.log(`🔌 Disconnecting from ${device.name || "device"}...`);
+      if (__DEV__) console.log(`🔌 Disconnecting from ${device.name || "device"}...`);
 
       await device.cancelConnection();
-      console.log("✅ Disconnected successfully.");
+      if (__DEV__) console.log("✅ Disconnected successfully.");
       return true;
     }
-    console.log("⚠️ No device to disconnect.");
+    if (__DEV__) console.log("⚠️ No device to disconnect.");
     return false;
   } catch (error) {
-    console.log("❌ Disconnect error:", error);
+    if (__DEV__) console.log("❌ Disconnect error:", error);
     return false;
   }
 }
@@ -179,7 +179,7 @@ export async function logServicesAndCharacteristics(device) {
 
 export async function forceRefreshGatt(device) {
   try {
-    console.log("[BleRefresh] 🔄 Single GATT refresh");
+    if (__DEV__) console.log("[BleRefresh] 🔄 Single GATT refresh");
 
     // 1) Disconnect (this is what actually clears cache)
     await device.cancelConnection();
@@ -195,11 +195,11 @@ export async function forceRefreshGatt(device) {
     // 4) Rediscover
     await fresh.discoverAllServicesAndCharacteristics();
 
-    console.log("[BleRefresh] ✅ Refresh done");
+    if (__DEV__) console.log("[BleRefresh] ✅ Refresh done");
 
     return fresh;
   } catch (e) {
-    console.log("[BleRefresh] ❌ Failed:", e.message);
+    if (__DEV__) console.log("[BleRefresh] ❌ Failed:", e.message);
     return null;
   }
 }

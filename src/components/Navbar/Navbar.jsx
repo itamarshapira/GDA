@@ -24,7 +24,6 @@ import {
   scanForFGDevices,
   connectToSelectedDevice,
   disconnectDevice,
-  logServicesAndCharacteristics,
   forceRefreshGatt,
   manager,
 } from "../../services/bleService";
@@ -185,7 +184,7 @@ const Navbar = forwardRef((props, ref) => {
     disconnectSubscriptionRef.current = manager.onDeviceDisconnected(
       deviceId,
       () => {
-        console.log(
+        if (__DEV__) console.log(
           "Navbar.jsx: BLE disconnect event received:",
           deviceId,
           new Date().toISOString(),
@@ -193,7 +192,7 @@ const Navbar = forwardRef((props, ref) => {
 
         if (intentionalDisconnectRef.current) {
           intentionalDisconnectRef.current = false;
-          console.log(
+          if (__DEV__) console.log(
             "Navbar.jsx: Manual disconnect - connection loss notification suppressed",
           );
           return;
@@ -209,7 +208,7 @@ const Navbar = forwardRef((props, ref) => {
             monitorGeneration !== disconnectMonitorGenerationRef.current ||
             monitoredDeviceRef.current?.id !== deviceId
           ) {
-            console.log(
+            if (__DEV__) console.log(
               "Navbar.jsx: Stale disconnect event ignored:",
               deviceId,
             );
@@ -221,7 +220,7 @@ const Navbar = forwardRef((props, ref) => {
             const isConnected = await manager.isDeviceConnected(deviceId);
 
             if (isConnected) {
-              console.log(
+              if (__DEV__) console.log(
                 "Navbar.jsx: Device reconnected - ignoring temporary disconnect",
                 new Date().toISOString(),
               );
@@ -229,7 +228,7 @@ const Navbar = forwardRef((props, ref) => {
               return;
             }
           } catch (error) {
-            console.log(
+            if (__DEV__) console.log(
               "Navbar.jsx: Connection verification failed; treating device as disconnected:",
               error?.message || error,
             );
@@ -239,7 +238,7 @@ const Navbar = forwardRef((props, ref) => {
             monitorGeneration !== disconnectMonitorGenerationRef.current ||
             monitoredDeviceRef.current?.id !== deviceId
           ) {
-            console.log(
+            if (__DEV__) console.log(
               "Navbar.jsx: Stale disconnect result ignored:",
               deviceId,
             );
@@ -247,7 +246,7 @@ const Navbar = forwardRef((props, ref) => {
             return;
           }
 
-          console.log(
+          if (__DEV__) console.log(
             "Navbar.jsx: Unexpected BLE connection lost:",
             new Date().toISOString(),
           );
@@ -393,7 +392,7 @@ const Navbar = forwardRef((props, ref) => {
 
     bleActionInProgressRef.current = true;
     setConnectionPhase("preparing");
-    console.log(
+    if (__DEV__) console.log(
       "Navbar.jsx: BLE action requested:",
       connectOnly ? "Welcome connect" : "Navbar button",
     );
@@ -401,10 +400,10 @@ const Navbar = forwardRef((props, ref) => {
     try {
       // 1) Check if Bluetooth is ON before scanning/connecting.
       const btState = await manager.state();
-      console.log("[Navbar] Bluetooth state:", btState);
+      if (__DEV__) console.log("[Navbar] Bluetooth state:", btState);
 
       if (btState !== "PoweredOn") {
-        console.log("🚫 Bluetooth is OFF — ask user to turn it on");
+        if (__DEV__) console.log("🚫 Bluetooth is OFF — ask user to turn it on");
         showBluetoothOffToast();
         return;
       }
@@ -440,11 +439,11 @@ const Navbar = forwardRef((props, ref) => {
       const granted = await requestBlePermissions();
 
       if (!granted) {
-        console.log("❌ Permissions denied — cannot scan BLE");
+        if (__DEV__) console.log("❌ Permissions denied — cannot scan BLE");
         return;
       }
 
-      console.log("✅ Permissions granted — starting BLE scan...");
+      if (__DEV__) console.log("✅ Permissions granted — starting BLE scan...");
 
       // 4) Best-effort Location activation for both explicit Connect entry points.
       // The disconnect branch has already returned, and the existing action ref
@@ -462,20 +461,20 @@ const Navbar = forwardRef((props, ref) => {
       // advertising. Retry once before presenting a failure to the user.
       if (devices.length === 0) {
         setConnectionPhase("retrying");
-        console.log("[Navbar] First scan empty — retrying once...");
+        if (__DEV__) console.log("[Navbar] First scan empty — retrying once...");
         devices = await scanForFGDevices(5000);
       }
 
-      console.log(
+      if (__DEV__) console.log(
         "📋 FG devices found:",
         devices.map((d) => d.name),
       );
 
       setFoundDevices(devices);
-      console.log("STATE DEVICES:", devices.length);
+      if (__DEV__) console.log("STATE DEVICES:", devices.length);
 
       if (!devices || devices.length === 0) {
-        console.log(
+        if (__DEV__) console.log(
           "🚫 No FG devices found — showing toast, not opening picker",
         );
 
@@ -488,7 +487,7 @@ const Navbar = forwardRef((props, ref) => {
       devicePickerOpenRef.current = true;
       setShowPicker(true);
     } catch (error) {
-      console.log("❌ Scan failed:", error.message);
+      if (__DEV__) console.log("❌ Scan failed:", error.message);
 
       setShowPicker(false);
       showErrorToast();
@@ -803,13 +802,13 @@ const Navbar = forwardRef((props, ref) => {
                           // We finished scanning and are now connecting to the selected device.
                           setConnectionPhase("connecting");
 
-                          console.log("🔗 Connecting to selected:", deviceName);
+                          if (__DEV__) console.log("🔗 Connecting to selected:", deviceName);
 
                           const connected = await connectToSelectedDevice(item);
 
                           // Check if BLE connection actually succeeded
                           if (!connected) {
-                            console.log("[Navbar] BLE connection failed");
+                            if (__DEV__) console.log("[Navbar] BLE connection failed");
                             showErrorToast();
                             return;
                           }
@@ -826,7 +825,7 @@ const Navbar = forwardRef((props, ref) => {
                           // Send both the connected BLE device and its detected type to App.js.
                           props.onBleConnected(connected, deviceType);
                         } catch (e) {
-                          console.log("❌ Selected connect failed:", e.message);
+                          if (__DEV__) console.log("❌ Selected connect failed:", e.message);
 
                           // Show the connection error notification.
                           showErrorToast();

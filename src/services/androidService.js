@@ -24,14 +24,14 @@ export async function requestBlePermissions() {
       );
 
       if (allGranted) {
-        console.log(" All BLE permissions granted!");
+        if (__DEV__) console.log(" All BLE permissions granted!");
         return true;
       } else {
-        console.log(" Some permissions denied:", results);
+        if (__DEV__) console.log(" Some permissions denied:", results);
         return false;
       }
     } else {
-      console.log("iOS automatically handles BLE permissions.");
+      if (__DEV__) console.log("iOS automatically handles BLE permissions.");
       return true;
     }
   } catch (error) {

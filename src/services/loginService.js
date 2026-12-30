@@ -15,15 +15,15 @@ async function ensureConnected(device) {
   const connected = await device.isConnected();
   if (connected) return device;
 
-  console.log("[loginService] ⚠️ Device not connected — reconnecting...");
+  if (__DEV__) console.log("[loginService] ⚠️ Device not connected — reconnecting...");
 
   // 2) reconnect
   const reconnected = await device.connect({ autoConnect: false });
-  console.log("[loginService] ✅ Reconnected successfully");
+  if (__DEV__) console.log("[loginService] ✅ Reconnected successfully");
 
   // 3) rediscover services (important after reconnect)
   await reconnected.discoverAllServicesAndCharacteristics();
-  console.log("[loginService] 🔎 Rediscovered services after reconnect");
+  if (__DEV__) console.log("[loginService] 🔎 Rediscovered services after reconnect");
 
   return reconnected;
 }
@@ -34,12 +34,12 @@ async function ensureConnected(device) {
 export async function writePasskey(device, passkey) {
   try {
     if (!device) {
-      console.log("[loginService] ❌ No device provided");
+      if (__DEV__) console.log("[loginService] ❌ No device provided");
       return false;
     }
 
     if (!passkey || typeof passkey !== "string") {
-      console.log("[loginService] ❌ Invalid passkey");
+      if (__DEV__) console.log("[loginService] ❌ Invalid passkey");
       return false;
     }
 
@@ -48,7 +48,6 @@ export async function writePasskey(device, passkey) {
 
     const bytes = Buffer.from(passkey, "utf-8");
     const base64Payload = bytes.toString("base64");
-    console.log("[loginService] Prepared payload:", base64Payload);
 
     // ✅ Try with response first
     try {
@@ -57,9 +56,9 @@ export async function writePasskey(device, passkey) {
         PASSKEY_CHAR_UUID,
         base64Payload
       );
-      console.log("[loginService] ✅ Wrote passkey (with response)");
+      if (__DEV__) console.log("[loginService] ✅ Wrote passkey (with response)");
     } catch (err1) {
-      console.log(
+      if (__DEV__) console.log(
         "[loginService] ⚠️ Write with response failed:",
         err1.message
       );
@@ -70,12 +69,12 @@ export async function writePasskey(device, passkey) {
         PASSKEY_CHAR_UUID,
         base64Payload
       );
-      console.log("[loginService] ✅ Wrote passkey (without response)");
+      if (__DEV__) console.log("[loginService] ✅ Wrote passkey (without response)");
     }
 
     return true;
   } catch (err) {
-    console.log("[loginService] ❌ Passkey write failed:", err.message || err);
+    if (__DEV__) console.log("[loginService] ❌ Passkey write failed:", err.message || err);
     return false;
   }
 }

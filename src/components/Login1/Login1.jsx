@@ -57,7 +57,7 @@ const Login1 = ({ device, onLogin }) => {
       setErrorMsg("");
       setIsLoading(true);
 
-      console.log("[Login1] 🔐 Writing passkey...");
+      if (__DEV__) console.log("[Login1] 🔐 Writing passkey...");
       const ok = await writePasskey(device, passkey);
 
       if (!ok) {
@@ -65,7 +65,7 @@ const Login1 = ({ device, onLogin }) => {
         return;
       }
 
-      console.log("[Login1] ✅ Passkey written — refreshing GATT...");
+      if (__DEV__) console.log("[Login1] ✅ Passkey written — refreshing GATT...");
       const refreshed = await forceRefreshGatt(device, manager);
 
       if (!refreshed) {
@@ -73,17 +73,17 @@ const Login1 = ({ device, onLogin }) => {
         return;
       }
 
-      // Optional debug: log services map
-      const uuidMap = await logServicesAndCharacteristics(refreshed);
-      if (uuidMap) {
-        console.log("[Login1] 📦 UUID MAP:");
-        console.log(JSON.stringify(uuidMap, null, 2));
+      if (__DEV__) {
+        const uuidMap = await logServicesAndCharacteristics(refreshed);
+        if (uuidMap) {
+          console.log("[Login1] 📦 UUID MAP:");
+          console.log(JSON.stringify(uuidMap, null, 2));
+        }
+        console.log("[Login1] ✅ Login complete");
       }
-
-      console.log("[Login1] ✅ Login complete");
       onLogin(); // ✅ go to Tabs
     } catch (err) {
-      console.log("[Login1] ❌ Login flow failed:", err.message);
+      if (__DEV__) console.log("[Login1] ❌ Login flow failed:", err.message);
       setErrorMsg(err.message || "Login failed.");
     } finally {
       setIsLoading(false);

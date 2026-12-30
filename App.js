@@ -72,10 +72,10 @@ if (showAnimatedSplash) {
         setIsConnected(true); // BLE connected, show login or tabs based on login state
 
         // Temporary verification before we add SourceTabs.
-        console.log(" App js: Connected device type received by App.js:", type);
+        if (__DEV__) console.log(" App js: Connected device type received by App.js:", type);
         }}
         onBleDisconnected={() => { 
-              console.log(
+              if (__DEV__) console.log(
                 "App.js: Returning to Home screen:",
                 new Date().toISOString(),
               );
