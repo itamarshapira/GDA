@@ -597,12 +597,16 @@ for (const source of [false, true]) {
       clearTimeout: fn => timers.delete(fn),
     };
     const useZoom = load("src/hooks/useCameraZoom.js", { react: h.react }, globals).default;
+    const useInfo = load("src/hooks/useDeviceInformation.js", { react: h.react }).default;
+    let infoReads = 0;
+    const readInfo = async () => ({ ssid: "device-" + ++infoReads });
     const Dashboard = load("src/components/" + tabs + "/" + tabs + ".jsx", {
       react: h.react, "react-native": native, "expo-linear-gradient": {},
       "../../hooks/useCameraZoom": useZoom,
-      "../../hooks/useDeviceInformation": () => ({ info: { ssid: "device" } }),
-      "../../hooks/useWifiSsidDiagnostics": () => ({ status: "matched" }),
-      "../../services/deviceInfoService": {}, "../../services/sourceDeviceInfoService": {},
+      "../../hooks/useDeviceInformation": useInfo,
+      "../../hooks/useWifiSsidDiagnostics": (_, ssid) => ({ status: "matched", ssid }),
+      "../../services/deviceInfoService": { readDeviceInformation: readInfo },
+      "../../services/sourceDeviceInfoService": { readSourceDeviceInformation: readInfo },
       "../Video/VideoStream": "Video", "../AlertBanner/AlertBanner": {},
       "../HorizontalTabBar/HorizontalTabBar": "Bar",
       "./GenericAccess/GenericAccess": "Generic", "../Tabs/GenericAccess/GenericAccess": "Generic",
@@ -630,6 +634,14 @@ for (const source of [false, true]) {
     const controlTab = source ? "Source Control" : "Device Control";
 
     assert.equal(video().cameraMode.admin, false);
+    await flush();
+    assert.equal(video().wifiStatus.ssid, "device-1");
+    const infoTab = source ? "Source Info" : "Device Info";
+    select(infoTab);
+    select(infoTab);
+    assert.equal(video().wifiStatus.ssid, "device-1");
+    await flush();
+    assert.equal(video().wifiStatus.ssid, "device-2");
     cameraToggleRef.current();
     assert(video().cameraMode.admin);
     select("Settings");
@@ -650,7 +662,11 @@ for (const source of [false, true]) {
     }
     const request = video().zoomRequest;
     assert.equal(request.fov, 4);
-    select(source ? "Source Info" : "Device Info");
+    await flush();
+    const readsBeforeReturn = infoReads;
+    select(infoTab);
+    await flush();
+    assert.equal(infoReads, readsBeforeReturn + 1);
     assert.equal(video().zoomRequest, request);
     select("Settings");
     assert.equal(video(), undefined);

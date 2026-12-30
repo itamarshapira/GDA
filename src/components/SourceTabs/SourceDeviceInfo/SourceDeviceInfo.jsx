@@ -11,11 +11,12 @@ import {
 
 import AndroidOpenSettings from "react-native-android-open-settings";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
+import DeviceInfoHeader from "../../DeviceInfoHeader";
 
 // SourceTabs shares its session-owned BLE Info result with this tab and video.
 // Async cancellation/device ownership now live in useDeviceInformation, so a
 // late read cannot update an unmounted tab or a replacement device's header.
-const SourceDeviceInfo = ({ info, error }) => {
+const SourceDeviceInfo = ({ info, error, refresh, refreshing }) => {
 
   const openWifiSettings = () => {
     AndroidOpenSettings.wifiSettings();
@@ -27,7 +28,7 @@ const SourceDeviceInfo = ({ info, error }) => {
       contentContainerStyle={styles.content}
       showsVerticalScrollIndicator={false}
     >
-      <Text style={styles.header}>Source Information</Text>
+      <DeviceInfoHeader title="Source Information" refresh={refresh} refreshing={refreshing} />
 
       {error && <Text style={styles.error}>{error}</Text>}
 
@@ -127,14 +128,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 18,
     paddingBottom: 40,
-  },
-
-  header: {
-    color: "#ffffff",
-    fontSize: 24,
-    marginBottom: 16,
-    fontWeight: "800",
-    textAlign: "center",
   },
 
   text: {

@@ -46,6 +46,7 @@ const Tabs = ({ device, cameraToggleRef }) => {
       <TouchableOpacity
         key={id}
         onPress={() => {
+          if (id === "deviceInfo") deviceInformation.refresh();
           if (id === "settings") cancelZoom();
           setSelectedTab(id);
         }}

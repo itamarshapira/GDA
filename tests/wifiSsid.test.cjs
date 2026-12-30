@@ -370,7 +370,7 @@ test("Effect replay cleans up the previous monitor rather than doubling listener
   h.unmount();
 });
 
-test("Device Info reads once per connected session, sharing pending result through effect replay", async () => {
+test("Device Info reads once automatically per connected session, sharing pending result through effect replay", async () => {
   const h = hooks(), calls = [], pending = [];
   const read = device => {
     calls.push(device);
@@ -397,6 +397,86 @@ test("Device Info reads once per connected session, sharing pending result throu
   render(second); // Info/video tab remount does not own or restart the read.
   await flush();
   assert.equal(calls.length, 2);
+  h.unmount();
+});
+
+test("Info header refresh shares the read lock, retains values and updates the existing Wi-Fi monitor", async () => {
+  const h = hooks(), wifi = diagnostics(), pending = [];
+  const hook = load("src/hooks/useDeviceInformation.js", { react: h.react }).default;
+  const Header = load("src/components/DeviceInfoHeader.jsx", {
+    react: h.react, "@expo/vector-icons": { MaterialCommunityIcons: "Icon" },
+    "react-native": { StyleSheet: { create: s => s }, TouchableOpacity: "Button", ActivityIndicator: "Spinner" },
+  }).default;
+  const device = { id: "A" };
+  const read = () => { const next = deferred(); pending.push(next); return next.promise; };
+  const render = () => h.render(() => hook(device, read, "Read failed"));
+  const button = () => find(Header(render()), node => node.type === "Button");
+  const status = () => wifi.render(device, render().info?.ssid ?? null).status;
+  render().refresh();
+  await flush();
+  assert.equal(pending.length, 1);
+  const old = { ssid: "old", deviceIP: "old IP" };
+  pending[0].resolve(old);
+  await flush();
+  status();
+  await flush();
+  assert.equal(status(), "disconnected");
+  assert(find(button(), n => n.type === "Icon"));
+  button().props.onPress();
+  render().refresh();
+  assert(button().props.disabled);
+  assert(find(button(), n => n.type === "Spinner"));
+  assert.equal(render().info, old);
+  await flush();
+  assert.equal(pending.length, 2);
+  pending[1].resolve({ ssid: "FGD-123", deviceIP: "new IP" });
+  await flush();
+  assert.equal(render().info.deviceIP, "new IP");
+  assert.equal(status(), "matched");
+  assert.equal(wifi.subscriptions, 1);
+  assert.equal(wifi.calls.length, 1);
+
+  for (const reject of [false, true]) {
+    render().refresh();
+    await flush();
+    if (reject) pending.at(-1).reject(Error("BLE error"));
+    else pending.at(-1).resolve(null);
+    await flush();
+    assert.equal(render().error, "Read failed");
+    assert.equal(render().info.ssid, "FGD-123");
+    assert.equal(button().props.disabled, false);
+  }
+  render().refresh();
+  await flush();
+  pending.at(-1).resolve({ ssid: null });
+  await flush();
+  assert.equal(render().error, null);
+  assert.equal(status(), "unknown");
+  h.unmount();
+  wifi.unmount();
+});
+
+test("A stale refresh or saved button handler cannot affect a replacement with the same ID", async () => {
+  const h = hooks(), pending = [];
+  const read = () => { const p = deferred(); pending.push(p); return p.promise; };
+  const hook = load("src/hooks/useDeviceInformation.js", { react: h.react }).default;
+  const first = { id: "same" }, second = { id: "same" };
+  h.render(() => hook(first, read));
+  await flush();
+  pending[0].resolve({ ssid: "old" });
+  await flush();
+  const refresh = h.render().refresh;
+  refresh();
+  await flush();
+  assert.equal(h.render(() => hook(second, read)).info, null);
+  await flush();
+  pending[2].resolve({ ssid: "new" });
+  await flush();
+  refresh();
+  pending[1].resolve({ ssid: "stale" });
+  await flush();
+  assert.equal(pending.length, 3);
+  assert.equal(h.render().info.ssid, "new");
   h.unmount();
 });
 

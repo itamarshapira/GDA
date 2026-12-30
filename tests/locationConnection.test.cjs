@@ -122,11 +122,12 @@ function navbar(options = {}) {
 // Exercise the real scanner and picker together, with native callbacks and time under test control.
 function discovery(options = {}) {
   const scans = [], timers = new Map(), stops = [];
+  const ScanMode = { LowLatency: 2 };
   const { scanForFGDevices } = load("src/services/bleService.js", {
-    "react-native-ble-plx": { BleManager: class {
+    "react-native-ble-plx": { ScanMode, BleManager: class {
       async startDeviceScan(filter, settings, callback) {
         assert.equal(filter, null);
-        assert.equal(settings, null);
+        assert.deepEqual(settings, { scanMode: ScanMode.LowLatency });
         scans.push(callback);
         if (options.startError) throw Error("start failed");
       }

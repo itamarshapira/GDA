@@ -10,10 +10,10 @@ import {
 } from "react-native";
 import AndroidOpenSettings from "react-native-android-open-settings";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
+import DeviceInfoHeader from "../../DeviceInfoHeader";
 
 // Tabs now owns the BLE Info result and cleanup for the connected session.
-// Returning to this tab reuses that result instead of re-reading all GATT fields.
-const DeviceInfo = ({ info, error }) => {
+const DeviceInfo = ({ info, error, refresh, refreshing }) => {
 
   const openWifiSettings = () => {
     AndroidOpenSettings.wifiSettings();
@@ -25,7 +25,7 @@ const DeviceInfo = ({ info, error }) => {
       style={styles.scrollArea}
       contentContainerStyle={styles.content}
     >
-      <Text style={styles.header}>Device Information</Text>
+      <DeviceInfoHeader title="Device Information" refresh={refresh} refreshing={refreshing} />
 
       {error && <Text style={styles.error}>{error}</Text>}
 
@@ -127,14 +127,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 18,
     paddingBottom: 40,
-  },
-
-  header: {
-    color: "#ffffff",
-    fontSize: 24,
-    marginBottom: 16,
-    fontWeight: "800",
-    textAlign: "center",
   },
 
   text: {

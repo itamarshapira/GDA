@@ -22,8 +22,7 @@ import useWifiSsidDiagnostics from "../../hooks/useWifiSsidDiagnostics";
 import useCameraZoom from "../../hooks/useCameraZoom";
 
 const SourceTabs = ({ device, cameraToggleRef }) => {
-  // Same session ownership as Detector: one existing BLE read, one Wi-Fi
-  // monitor, shared by Source Info and Camera Header regardless of selected tab.
+  // Source Info and Camera Header share each BLE result and one Wi-Fi monitor.
   const deviceInformation = useDeviceInformation(
     device,
     readSourceDeviceInformation,
@@ -33,7 +32,6 @@ const SourceTabs = ({ device, cameraToggleRef }) => {
     device,
     deviceInformation.info?.ssid,
   );
-  // Device Information is currently the first and only Source tab.
   const [selectedTab, setSelectedTab] = useState("deviceInfo");
   const [alertStatus, setAlertStatus] = useState(null);
 
@@ -41,6 +39,7 @@ const SourceTabs = ({ device, cameraToggleRef }) => {
     useCameraZoom(wifiStatus, "Source", device, cameraToggleRef);
 
   const selectTab = (id) => {
+    if (id === "deviceInfo") deviceInformation.refresh();
     if (id === "settings" || id === "diagnostics") cancelZoom();
     setSelectedTab(id);
   };
