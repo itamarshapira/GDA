@@ -1,6 +1,6 @@
 // src/services/bleService.js
 
-import { BleManager } from "react-native-ble-plx";
+import { BleManager, ScanMode } from "react-native-ble-plx";
 // import { characteristicNames } from "./services/bleUuidLabels";
 // Create a shared BLE manager for the whole app
 export const manager = new BleManager();
@@ -17,13 +17,15 @@ export const manager = new BleManager();
 export async function connectToSelectedDevice(device) {
   try {
     if (!device) {
-      if (__DEV__) console.log("❌ [connectToSelectedDevice] No device provided");
+      if (__DEV__)
+        console.log("❌ [connectToSelectedDevice] No device provided");
       return null;
     }
 
-    if (__DEV__) console.log(
-      `🔗 Connecting to selected device: ${device.name || device.id}...`,
-    );
+    if (__DEV__)
+      console.log(
+        `🔗 Connecting to selected device: ${device.name || device.id}...`,
+      );
 
     // Keep behavior close to your working code
     const connectedDevice = await device.connect();
@@ -44,7 +46,10 @@ export async function connectToSelectedDevice(device) {
           if (__DEV__) console.log("[ServiceChanged] ❌ Error:", error.message);
           return;
         }
-        if (__DEV__) console.log("[ServiceChanged] ✅ Service Changed indication received!");
+        if (__DEV__)
+          console.log(
+            "[ServiceChanged] ✅ Service Changed indication received!",
+          );
       },
     );
 
@@ -57,47 +62,66 @@ export async function connectToSelectedDevice(device) {
 
     return connectedDevice;
   } catch (err) {
-    if (__DEV__) console.log(
-      "❌ [connectToSelectedDevice] Connection error:",
-      err?.message || err,
-    );
+    if (__DEV__)
+      console.log(
+        "❌ [connectToSelectedDevice] Connection error:",
+        err?.message || err,
+      );
     return null;
   }
 }
 
-/**
- * Scan and return a LIST of FG devices (no auto connect)
- */
-export function scanForFGDevices(timeoutMs = 8000) {
-  // default 8 sec timeout
-  if (__DEV__) console.log("🔍 [BLE] Scanning for FG devices...");
+// Publish each new FG device immediately. Completion also waits for native scan shutdown.
+export function scanForFGDevices(timeoutMs = 8000, onDevices, signal) {
+  if (signal?.aborted) return Promise.resolve([]);
 
   return new Promise((resolve, reject) => {
-    const found = new Map(); // prevents duplicates
+    const found = new Map();
+    let stopped = false;
 
-    manager.startDeviceScan(null, null, (error, device) => {
-      if (error) {
-        if (__DEV__) console.log("❌ Scan error:", error.message);
-        manager.stopDeviceScan();
-        reject(error);
-        return;
+    // Timeout, selection, cancellation and errors must stop this scan only once.
+    const finish = async (error) => {
+      if (stopped) return;
+      stopped = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", cancel);
+      try {
+        await manager.stopDeviceScan();
+        if (error) reject(error);
+        else resolve(Array.from(found.values()));
+      } catch (stopError) {
+        reject(stopError);
       }
+    };
 
-      if (device?.name && /^fg/i.test(device.name)) {
-        found.set(device.id, device); // dedupe by id
-      }
-    });
+    const cancel = () => finish();
+    const timer = setTimeout(cancel, timeoutMs);
+    signal?.addEventListener("abort", cancel);
+    if (__DEV__) console.log("🔍 [BLE] Scanning for FG devices...");
 
-    // Stop scan after timeout and return list
-    setTimeout(() => {
-      manager.stopDeviceScan();
+    try {
+      manager
+        .startDeviceScan(
+          null,
+          { scanMode: ScanMode.LowLatency },
+          (error, device) => {
+            if (stopped) return;
+            if (error) return finish(error);
+            if (
+              !device?.name ||
+              !/^fg/i.test(device.name) ||
+              found.has(device.id)
+            )
+              return;
 
-      const devices = Array.from(found.values());
-
-      if (__DEV__) console.log(`✅ Scan finished. Found ${devices.length} FG devices`);
-
-      resolve(devices);
-    }, timeoutMs);
+            found.set(device.id, device);
+            onDevices?.(Array.from(found.values()));
+          },
+        )
+        .catch(finish);
+    } catch (error) {
+      finish(error);
+    }
   });
 }
 
@@ -107,7 +131,8 @@ export function scanForFGDevices(timeoutMs = 8000) {
 export async function disconnectDevice(device) {
   try {
     if (device) {
-      if (__DEV__) console.log(`🔌 Disconnecting from ${device.name || "device"}...`);
+      if (__DEV__)
+        console.log(`🔌 Disconnecting from ${device.name || "device"}...`);
 
       await device.cancelConnection();
       if (__DEV__) console.log("✅ Disconnected successfully.");

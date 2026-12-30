@@ -80,8 +80,8 @@ function navbar(options = {}) {
         state: async () => { calls.push("bluetooth"); return options.bluetooth || "PoweredOn"; },
         onDeviceDisconnected: () => ({ remove() {} }),
       },
-      scanForFGDevices: async () => { calls.push("scan"); return options.emptyScan ? [] : [device]; },
-      connectToSelectedDevice: async () => { calls.push("connect"); return device; },
+      scanForFGDevices: options.scan || (async () => { calls.push("scan"); return options.emptyScan ? [] : [device]; }),
+      connectToSelectedDevice: async item => { calls.push("connect"); return options.connect ? options.connect(item) : item; },
       disconnectDevice: async () => { calls.push("disconnect"); return true; },
     },
     "../../services/androidService": { requestBlePermissions: async () => {
@@ -118,6 +118,148 @@ function navbar(options = {}) {
     unmount: h.unmount,
   };
 }
+
+// Exercise the real scanner and picker together, with native callbacks and time under test control.
+function discovery(options = {}) {
+  const scans = [], timers = new Map(), stops = [];
+  const { scanForFGDevices } = load("src/services/bleService.js", {
+    "react-native-ble-plx": { BleManager: class {
+      async startDeviceScan(filter, settings, callback) {
+        assert.equal(filter, null);
+        assert.equal(settings, null);
+        scans.push(callback);
+        if (options.startError) throw Error("start failed");
+      }
+      async stopDeviceScan() {
+        stops.push(scans.length);
+        await options.stop?.();
+      }
+    } },
+  }, {
+    setTimeout: (fn, ms) => { timers.set(fn, ms); return fn; },
+    clearTimeout: fn => timers.delete(fn),
+  });
+  const h = navbar({ scan: scanForFGDevices, connect: options.connect });
+  const list = () => find(h.render(), node => node.type === "List").props;
+  return {
+    ...h, scans, timers, stops,
+    visible: () => find(h.render(), node => node.type === "Modal").props.visible,
+    devices: () => list().data,
+    row: i => list().renderItem({ item: list().data[i] }).props.onPress,
+    expire: () => timers.keys().next().value(),
+  };
+}
+
+const detector = { id: "d", name: "FGASD794" };
+const source = { id: "s", name: "fgass123" };
+
+test("Progressive FG discovery filters, deduplicates and waits for native stop before connecting", async () => {
+  for (const [index, type] of [[0, "detector"], [1, "source"]]) {
+    const stop = deferred(), connection = deferred();
+    const h = discovery({ stop: () => stop.promise, connect: () => connection.promise });
+    const scan = h.welcome();
+    await flush();
+    const emit = h.scans[0];
+    emit(null, { id: "other", name: "Other" });
+    emit(null, { id: "unnamed" });
+    assert.equal(h.visible(), false);
+    emit(null, detector);
+    assert.equal(h.visible(), true);
+    assert.deepEqual(h.devices(), [detector]);
+    emit(null, { ...detector });
+    emit(null, source);
+    assert.deepEqual(h.devices(), [detector, source]);
+    const select = h.row(index), other = h.row(1 - index);
+    const pending = select();
+    await other();
+    await h.welcome();
+    assert.equal(h.visible(), false);
+    assert.equal(h.timers.size, 0);
+    assert.deepEqual(h.stops, [1]);
+    assert(!h.calls.includes("connect"));
+    stop.resolve();
+    await scan;
+    await select();
+    await h.pressNavbar();
+    assert.equal(h.scans.length, 1);
+    assert.equal(h.calls.filter(c => c === "connect").length, 1);
+    connection.resolve([detector, source][index]);
+    await pending;
+    assert(h.calls.includes("connected:" + type));
+    h.unmount();
+  }
+});
+
+test("Cancel waits for stop, ignores stale picker events and old scan callbacks, and unmount stops scanning", async () => {
+  const stop = deferred();
+  const h = discovery({ stop: () => stop.promise });
+  const first = h.welcome();
+  await flush();
+  h.scans[0](null, detector);
+  const staleRow = h.row(0), staleTimeout = h.timers.keys().next().value;
+  const back = find(h.render(), n => n.type === "Modal").props.onRequestClose;
+  const cancel = back();
+  assert.equal(h.timers.size, 0);
+  await h.welcome();
+  assert.equal(h.scans.length, 1);
+  stop.resolve();
+  await Promise.all([cancel, first]);
+  const second = h.pressNavbar();
+  await flush();
+  h.scans[1](null, source);
+  await staleRow();
+  await back();
+  h.scans[0](null, detector);
+  h.scans[0](Error("late failure"));
+  staleTimeout();
+  assert.deepEqual(h.devices(), [source]);
+  assert.deepEqual(h.stops, [1]);
+  assert(!h.calls.includes("connect"));
+  h.unmount();
+  await second;
+  assert.deepEqual(h.stops, [1, 2]);
+  assert.equal(h.timers.size, 0);
+});
+
+test("Empty 8s scan retries once for 5s, publishes immediately and retains results after timeout", async () => {
+  const h = discovery();
+  const pending = h.welcome();
+  await flush();
+  assert.deepEqual([...h.timers.values()], [8000]);
+  h.expire();
+  await flush();
+  assert.deepEqual([...h.timers.values()], [5000]);
+  h.scans[1](null, source);
+  assert.deepEqual(h.devices(), [source]);
+  h.expire();
+  await pending;
+  assert.equal(h.timers.size, 0);
+  assert(h.visible());
+  await h.row(0)();
+  assert(h.calls.includes("connected:source"));
+  assert.deepEqual(h.stops, [1, 2]);
+  assert.equal(h.calls.filter(c => c === "permissions").length, 1);
+  h.unmount();
+});
+
+test("Scan errors, rejected start and failed native stop clear the picker without connecting or retrying", async () => {
+  for (const options of [{}, { startError: true }, { stop: async () => { throw Error("stop failed"); } }]) {
+    const h = discovery(options);
+    const pending = h.welcome();
+    await flush();
+    if (!options.startError) {
+      h.scans[0](null, detector);
+      if (options.stop) await h.row(0)();
+      else h.scans[0](Error("scan failed"));
+    }
+    await pending;
+    assert.equal(h.timers.size, 0);
+    assert.deepEqual(h.stops, [1]);
+    assert.equal(h.visible(), false);
+    assert(!h.calls.includes("connect"));
+    h.unmount();
+  }
+});
 
 test("Five logo taps within three seconds are scoped to the authenticated dashboard", async () => {
   let now = 0;

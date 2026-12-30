@@ -65,7 +65,7 @@ const Navbar = forwardRef((props, ref) => {
 
   const handleLogoPress = () => {
     if (!props.dashboardDevice || props.dashboardDevice !== connectedDeviceRef.current ||
-        bleActionInProgressRef.current) {
+        bleActionRef.current) {
       if (__DEV__) console.log("[AdminMode] Tap ignored: dashboard unavailable or connection changing");
       return;
     }
@@ -86,14 +86,12 @@ const Navbar = forwardRef((props, ref) => {
   // props.onBleConnected, props.onBleDisconnected from App.js to inform connection state of BLE
   const [isBluetoothOn, setIsBluetoothOn] = useState(false); // Bluetooth icon state
   const [connectedDevice, setConnectedDevice] = useState(null); // Connected device state
-  const [foundDevices, setFoundDevices] = useState([]);
-  const [showPicker, setShowPicker] = useState(false);
+  const [picker, setPicker] = useState(null);
 
   // State drives the UI; these refs also change immediately inside event handlers.
   // They protect against queued taps before React renders a connected device or
   // closes the picker, including a Welcome callback from the previous render.
   const connectedDeviceRef = useRef(null);
-  const devicePickerOpenRef = useRef(false);
 
   // ✅ NEW STATE: show loading banner while scanning/connecting
   // This gives user feedback (10 sec wait sometimes)
@@ -104,7 +102,12 @@ const Navbar = forwardRef((props, ref) => {
   // "connecting" = user selected a device and app is connecting to it
   // "disconnecting" = app is disconnecting from the current device
   const [connectionPhase, setConnectionPhase] = useState(null);
-  const bleActionInProgressRef = useRef(false);
+  // One owner from permission checks through scan, selection and connection.
+  const bleActionRef = useRef(null);
+  useEffect(() => () => {
+    bleActionRef.current?.controller.abort();
+    bleActionRef.current = null;
+  }, []);
 
   // NEW refs to manage BLE disconnect events and avoid false positives when the user manually disconnects.
   const intentionalDisconnectRef = useRef(false);
@@ -388,9 +391,12 @@ const Navbar = forwardRef((props, ref) => {
     // State updates are asynchronous, so use a ref to block a second press immediately.
     // This covers permissions, scanning, connecting, and manual disconnect. An open
     // picker also blocks a new scan while the user is deciding which device to use.
-    if (bleActionInProgressRef.current || devicePickerOpenRef.current) return;
+    if (bleActionRef.current) return;
 
-    bleActionInProgressRef.current = true;
+    const action = { controller: new AbortController(), scan: null };
+    bleActionRef.current = action;
+    const { signal } = action.controller;
+    let keepPicker = false;
     setConnectionPhase("preparing");
     if (__DEV__) console.log(
       "Navbar.jsx: BLE action requested:",
@@ -400,6 +406,7 @@ const Navbar = forwardRef((props, ref) => {
     try {
       // 1) Check if Bluetooth is ON before scanning/connecting.
       const btState = await manager.state();
+      if (signal.aborted) return;
       if (__DEV__) console.log("[Navbar] Bluetooth state:", btState);
 
       if (btState !== "PoweredOn") {
@@ -437,6 +444,7 @@ const Navbar = forwardRef((props, ref) => {
 
       // 3) Ask Android permissions before BLE scan.
       const granted = await requestBlePermissions();
+      if (signal.aborted) return;
 
       if (!granted) {
         if (__DEV__) console.log("❌ Permissions denied — cannot scan BLE");
@@ -450,50 +458,52 @@ const Navbar = forwardRef((props, ref) => {
       // stays locked through the native dialog. Do this once, outside scan retries.
       // Declining affects SSID visibility, not permission to continue this BLE flow.
       await prepareLocationForConnection();
+      if (signal.aborted) return;
 
       // 5) Search for nearby FG devices.
       setConnectionPhase("scanning");
       setScanError(false);
 
-      let devices = await scanForFGDevices();
+      const publish = (devices) => {
+        if (!signal.aborted && bleActionRef.current === action) {
+          setPicker({ action, devices });
+        }
+      };
 
-      // Some Android BLE scans can be empty while a nearby device is already
-      // advertising. Retry once before presenting a failure to the user.
+      action.scan = scanForFGDevices(undefined, publish, signal);
+      let devices = await action.scan;
+      if (signal.aborted) return;
+
+      // Retry only a completed empty scan, without repeating permission checks.
       if (devices.length === 0) {
         setConnectionPhase("retrying");
         if (__DEV__) console.log("[Navbar] First scan empty — retrying once...");
-        devices = await scanForFGDevices(5000);
+        action.scan = scanForFGDevices(5000, publish, signal);
+        devices = await action.scan;
+        if (signal.aborted) return;
       }
 
-      if (__DEV__) console.log(
-        "📋 FG devices found:",
-        devices.map((d) => d.name),
-      );
-
-      setFoundDevices(devices);
-      if (__DEV__) console.log("STATE DEVICES:", devices.length);
-
-      if (!devices || devices.length === 0) {
-        if (__DEV__) console.log(
-          "🚫 No FG devices found — showing toast, not opening picker",
-        );
-
-        setShowPicker(false);
+      action.scan = null;
+      if (__DEV__) console.log("📋 FG devices found:", devices.map((d) => d.name));
+      if (devices.length === 0) {
         showErrorToast();
         return;
       }
 
-      // Open picker only if devices were found.
-      devicePickerOpenRef.current = true;
-      setShowPicker(true);
+      // Keep the results selectable after the scan window closes.
+      keepPicker = true;
+      publish(devices);
     } catch (error) {
+      if (signal.aborted) return;
       if (__DEV__) console.log("❌ Scan failed:", error.message);
-
-      setShowPicker(false);
+      setPicker(null);
       showErrorToast();
     } finally {
-      bleActionInProgressRef.current = false;
-      setConnectionPhase(null);
+      // An early selection or cancellation takes over the action until stop completes.
+      if (!signal.aborted) {
+        if (!keepPicker) bleActionRef.current = null;
+        setConnectionPhase(null);
+      }
     }
   };
 
@@ -504,13 +514,40 @@ const Navbar = forwardRef((props, ref) => {
     startConnection: () => handleBluetoothPress({ connectOnly: true }),
   }));
 
-  // Cancel only the selection step. No device has been selected yet, so closing
-  // the picker leaves App on Welcome and permits another connection attempt.
-  // Ignore a late Cancel/Android Back event once a connection is in progress.
-  const handleCancelPicker = () => {
-    if (bleActionInProgressRef.current || !devicePickerOpenRef.current) return;
-    devicePickerOpenRef.current = false;
-    setShowPicker(false);
+  // The rendered picker identifies its scan so late row/Back events cannot
+  // select or cancel a device from a later scan.
+  const finishPicker = async (item, deviceType) => {
+    const action = picker?.action;
+    if (!action || bleActionRef.current !== action || action.controller.signal.aborted) return;
+
+    action.controller.abort();
+    setPicker(null);
+    setConnectionPhase(item ? "connecting" : null);
+    try {
+      if (action.scan) await action.scan;
+      if (!item || bleActionRef.current !== action) return;
+
+      if (__DEV__) console.log("🔗 Connecting to selected:", item.name);
+      const connected = await connectToSelectedDevice(item);
+      if (bleActionRef.current !== action) return;
+      if (!connected) {
+        showErrorToast();
+        return;
+      }
+
+      connectedDeviceRef.current = connected;
+      setConnectedDevice(connected);
+      setIsBluetoothOn(true);
+      props.onBleConnected(connected, deviceType);
+    } catch (error) {
+      if (__DEV__) console.log("[Navbar] Scan stop or connection failed:", error.message);
+      if (bleActionRef.current === action) showErrorToast();
+    } finally {
+      if (bleActionRef.current === action) {
+        bleActionRef.current = null;
+        setConnectionPhase(null);
+      }
+    }
   };
 
   return (
@@ -709,9 +746,9 @@ const Navbar = forwardRef((props, ref) => {
       {/* Device picker */}
       <Modal
         transparent
-        visible={showPicker}
+        visible={!!picker}
         animationType="fade"
-        onRequestClose={handleCancelPicker}
+        onRequestClose={() => finishPicker()}
       >
         <View style={styles.modalOverlay}>
           <LinearGradient
@@ -737,13 +774,15 @@ const Navbar = forwardRef((props, ref) => {
                 <View style={styles.modalHeaderTextArea}>
                   <Text style={styles.modalTitle}>Select FG Device</Text>
                   <Text style={styles.modalSubtitle}>
-                    Choose a nearby Detector or Source
+                    {connectionPhase === "scanning" || connectionPhase === "retrying"
+                      ? "Scanning for more devices…"
+                      : "Choose a nearby Detector or Source"}
                   </Text>
                 </View>
               </View>
 
               <FlatList
-                data={foundDevices}
+                data={picker?.devices ?? []}
                 keyExtractor={(item) => item.id}
                 contentContainerStyle={styles.deviceList}
                 renderItem={({ item }) => {
@@ -781,62 +820,7 @@ const Navbar = forwardRef((props, ref) => {
                     <TouchableOpacity
                       style={styles.deviceRow}
                       activeOpacity={0.65}
-                      onPress={async () => {
-                        // Lock before the first await: two row taps, or a Welcome
-                        // tap while connecting, must not start another BLE operation.
-                        // Ignore row taps after the picker closes or a device connects.
-                        if (
-                          bleActionInProgressRef.current ||
-                          !devicePickerOpenRef.current ||
-                          connectedDeviceRef.current
-                        ) {
-                          return;
-                        }
-
-                        bleActionInProgressRef.current = true;
-                        devicePickerOpenRef.current = false;
-                        try {
-                          // Close the BLE device picker after the user selects a device.
-                          setShowPicker(false);
-
-                          // We finished scanning and are now connecting to the selected device.
-                          setConnectionPhase("connecting");
-
-                          if (__DEV__) console.log("🔗 Connecting to selected:", deviceName);
-
-                          const connected = await connectToSelectedDevice(item);
-
-                          // Check if BLE connection actually succeeded
-                          if (!connected) {
-                            if (__DEV__) console.log("[Navbar] BLE connection failed");
-                            showErrorToast();
-                            return;
-                          }
-
-                          // Save the connected BLE device locally inside Navbar.
-                          // Set the ref first so queued Welcome taps cannot disconnect
-                          // this device before Navbar/App finish updating their state.
-                          connectedDeviceRef.current = connected;
-                          setConnectedDevice(connected);
-
-                          // Change the BLE icon to its connected state.
-                          setIsBluetoothOn(true);
-
-                          // Send both the connected BLE device and its detected type to App.js.
-                          props.onBleConnected(connected, deviceType);
-                        } catch (e) {
-                          if (__DEV__) console.log("❌ Selected connect failed:", e.message);
-
-                          // Show the connection error notification.
-                          showErrorToast();
-                        } finally {
-                          // Hide the connection banner and unlock after success OR
-                          // failure (including a null result). Failures never call
-                          // onBleConnected, so Welcome remains available for retry.
-                          bleActionInProgressRef.current = false;
-                          setConnectionPhase(null);
-                        }
-                      }}
+                      onPress={() => finishPicker(item, deviceType)}
                     >
                       <View style={styles.deviceTextArea}>
                         <Text style={styles.deviceName}>{deviceName}</Text>
@@ -856,7 +840,7 @@ const Navbar = forwardRef((props, ref) => {
               <TouchableOpacity
                 style={styles.cancelButton}
                 activeOpacity={0.65}
-                onPress={handleCancelPicker}
+                onPress={() => finishPicker()}
               >
                 <Text style={styles.cancelButtonText}>Cancel</Text>
               </TouchableOpacity>
